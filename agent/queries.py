@@ -183,3 +183,25 @@ WHERE ST_CONTAINS(tract_geom, ST_GEOGPOINT(@lon, @lat))
 LIMIT 1
 """
 )
+
+PROVIDER_LANGUAGES_SQL = _q(
+    """
+SELECT provider_id, state_code, language, proficiency_level, service_scope, accepts_referrals, notes
+FROM {DS}.provider_language_capabilities
+"""
+)
+
+CREATE_PROVIDER_LANGUAGES_DDL = _q(
+    """
+CREATE TABLE IF NOT EXISTS `{DS}.provider_language_capabilities` (
+  provider_id STRING NOT NULL,
+  state_code STRING NOT NULL,
+  language STRING NOT NULL,
+  proficiency_level STRING,
+  service_scope STRING,
+  accepts_referrals BOOL,
+  notes STRING
+)
+"""
+)
+

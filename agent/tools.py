@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import defaultdict
 
 from google.adk.tools import ToolContext
 
@@ -253,5 +254,143 @@ def equity_audit(fix_provider_id: str = "", fix: str = "") -> dict:
     """
     try:
         return _safe(routing.equity_audit(get_backend(), fix_provider_id.strip(), fix.strip()))
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+# --------------------------------------------------------------------------- provider language directory
+def query_provider_language_directory(
+    language: str = "",
+    provider_id: str = "",
+    node_role: str = "",
+) -> dict:
+    """Inspect the live provider language capabilities directory table.
+
+    Returns the languages supported across network providers, lists providers fluent
+    in a requested language (e.g. Spanish, Mandarin, Portuguese), or returns all
+    languages supported by a specific provider ID. Executes against the
+    provider_language_capabilities table in BigQuery/local database.
+
+    Args:
+      language: Specific language to check (e.g. 'Spanish', 'Mandarin', 'Portuguese'). Leave empty for directory overview.
+      provider_id: Optional SYN-PROV-* id to inspect a single provider's language capabilities.
+      node_role: Optional filter by role (e.g. 'Multidisciplinary_Eval_Hub', 'Part_C_Intake_Coordinator', 'EI_Therapy_Vendor').
+    """
+    try:
+        b = get_backend()
+        df = b.provider_languages()
+        prov_idx = b.provider_index()
+
+        lang_counts = df["language"].value_counts().to_dict() if not df.empty else {}
+
+        if provider_id:
+            pdf = df[df["provider_id"] == provider_id] if not df.empty else df
+            if pdf.empty:
+                return {
+                    "provider_id": provider_id,
+                    "error": f"Provider {provider_id} not found in language directory.",
+                    "directory_languages_available": list(lang_counts.keys()),
+                }
+            name = prov_idx.at[provider_id, "synthetic_organization_name"] if provider_id in prov_idx.index else provider_id
+            role = prov_idx.at[provider_id, "node_role"] if provider_id in prov_idx.index else "Unknown"
+            records = pdf[["language", "proficiency_level", "service_scope", "accepts_referrals", "notes"]].to_dict("records")
+            return _safe({
+                "provider_id": provider_id,
+                "name": name,
+                "node_role": role,
+                "supported_languages": [r["language"] for r in records],
+                "details": records,
+            })
+
+        if language:
+            lang_norm = routing._normalize_language(language)
+            m = df[df["language"].str.lower() == lang_norm.lower()] if not df.empty else df
+            if node_role and not m.empty:
+                pids_with_role = set(prov_idx[prov_idx["node_role"] == node_role].index)
+                m = m[m["provider_id"].isin(pids_with_role)]
+
+            results = []
+            for _, r in m.iterrows():
+                pid = r["provider_id"]
+                p_info = prov_idx.loc[pid].to_dict() if pid in prov_idx.index else {}
+                results.append({
+                    "provider_id": pid,
+                    "name": p_info.get("synthetic_organization_name", pid),
+                    "node_role": p_info.get("node_role", "Unknown"),
+                    "city": p_info.get("city", ""),
+                    "county_name": p_info.get("county_name", ""),
+                    "proficiency_level": r.get("proficiency_level"),
+                    "service_scope": r.get("service_scope"),
+                    "accepts_medicaid": bool(p_info.get("accepts_medicaid", False)),
+                    "active_waitlist_count": int(p_info.get("active_waitlist_count", 0)),
+                })
+
+            role_counts = defaultdict(int)
+            for res in results:
+                role_counts[res["node_role"]] += 1
+
+            has_hubs = role_counts.get("Multidisciplinary_Eval_Hub", 0) > 0
+            has_coords = role_counts.get("Part_C_Intake_Coordinator", 0) > 0
+            has_vendors = role_counts.get("EI_Therapy_Vendor", 0) > 0
+
+            coverage_gap = None
+            if len(results) == 0:
+                coverage_gap = f"NO network providers currently list {lang_norm} in the directory. Referral will require tele-assessment with certified medical interpreter or out-of-network escalation."
+            elif not has_hubs:
+                coverage_gap = f"Evaluation bottleneck: No Multidisciplinary Eval Hubs currently list {lang_norm}. Intake coordinators risk paper-fax bounces unless an evaluation hub adds multilingual slots."
+
+            return _safe({
+                "language": lang_norm,
+                "providers_count": len(results),
+                "breakdown_by_role": dict(role_counts),
+                "network_coverage_complete": bool(has_coords and has_hubs and has_vendors),
+                "coverage_gap_warning": coverage_gap,
+                "providers": results,
+            })
+
+        return _safe({
+            "total_language_records": len(df),
+            "available_languages": list(lang_counts.keys()),
+            "provider_counts_by_language": lang_counts,
+            "instruction": "Specify a language (e.g. 'Spanish', 'Mandarin', 'Portuguese') to find matching providers, or a provider_id to see their languages.",
+        })
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+def register_provider_language(
+    provider_id: str,
+    language: str,
+    proficiency_level: str = "Bilingual Certified Staff",
+    service_scope: str = "Direct Clinical Services",
+    notes: str = "",
+) -> dict:
+    """Add or update a provider's supported language in the provider_language_capabilities table.
+
+    Use this when new language provider data arrives (e.g. adding Portuguese or Mandarin
+    to an evaluation hub or therapy vendor). Automatically updates the table and flushes
+    the cache so subsequent pathway routing and bottleneck queries immediately reflect the new capability.
+
+    Args:
+      provider_id: SYN-PROV-* ID of the provider.
+      language: Language name (e.g. 'Mandarin', 'Portuguese', 'Cantonese', 'Spanish').
+      proficiency_level: Staff qualification, e.g. 'Bilingual Certified Staff', 'Medical Interpreter'.
+      service_scope: Scope of service, e.g. 'Evaluation Slot', 'Therapy', 'Intake Coordination'.
+      notes: Optional notes or certification details.
+    """
+    try:
+        b = get_backend()
+        res = b.add_provider_language(
+            provider_id=provider_id.strip(),
+            language=language.strip(),
+            proficiency_level=proficiency_level.strip(),
+            service_scope=service_scope.strip(),
+            notes=notes.strip(),
+        )
+        return _safe({
+            "status": "success",
+            "message": f"Successfully registered {language} capability for {provider_id}.",
+            "details": res,
+        })
     except Exception as e:  # noqa: BLE001
         return _err(e)
