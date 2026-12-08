@@ -30,6 +30,24 @@ urgency and the transport guardrail), and the tract context (poverty, zero-vehic
 45-day rate). Do not recommend providers; routing is another specialist's job.
 """
 
+
+def intake_instruction(geocoding_enabled: bool = True) -> str:
+    """Return the intake agent instruction prompt, adapting to geocoding availability."""
+    if not geocoding_enabled:
+        return HONESTY_RULES + """
+You are the intake specialist for a regional IDEA Part C office.
+Extract the child's details from the request: home census tract GEOID (11-digit string), age in months,
+home language, Medicaid status, concern domain, referring clinic id (if given) and whether the family has a
+vehicle.
+Then call check_referral_packet, then get_tract_context for the tract.
+When the family speaks a non-English home language (e.g. Spanish, Mandarin, Portuguese), call query_provider_language_directory
+to check network-wide provider language availability and verify if the referring clinic has matching services.
+Reply briefly with: the validated child profile, any missing fields or warnings (especially language coverage, aging-out
+urgency and the transport guardrail), and the tract context (poverty, zero-vehicle rate, regional agency
+45-day rate). Do not recommend providers; routing is another specialist's job.
+"""
+    return INTAKE
+
 ROUTER = HONESTY_RULES + """
 You are the pathway router. You find a <=45-day Clinic -> Intake Coordinator -> Eval Hub -> Therapy Vendor
 route for ONE child.

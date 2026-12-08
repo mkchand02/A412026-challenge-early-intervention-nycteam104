@@ -33,6 +33,9 @@ MODEL = os.getenv("A4I_MODEL", "gemini-2.5-flash")
 BQ_MCP_ENABLED = _flag("A4I_BQ_MCP_ENABLED")
 BQ_MCP_URL = os.getenv("A4I_BQ_MCP_URL", "https://bigquery.googleapis.com/mcp")
 
+# Address-to-tract resolution (Google Maps / US Census Geocoder).
+GEOCODING_ENABLED = _flag("A4I_GEOCODING_ENABLED", "true")
+
 # Policy constants.
 CLOCK_DAYS = 45  # IDEA Part C: referral -> evaluation -> initial IFSP (34 CFR 303.310)
 PART_C_AGE_LIMIT_MONTHS = 36
