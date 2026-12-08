@@ -73,7 +73,10 @@ def check_referral_packet(
         return _err(e)
 
 
-def get_tract_context(home_tract_geoid: str) -> dict:
+def get_tract_context(
+    home_tract_geoid: str,
+    tool_context: ToolContext | None = None,
+) -> dict:
     """Neighbourhood context for a census tract (real ACS data, routing-safe columns only).
 
     Returns under-5 population, poverty and zero-vehicle household rates, whether the
@@ -84,7 +87,10 @@ def get_tract_context(home_tract_geoid: str) -> dict:
       home_tract_geoid: 11-digit census tract GEOID as a string (keep leading zeros).
     """
     try:
-        return _safe(routing.tract_context(get_backend(), home_tract_geoid))
+        out = _safe(routing.tract_context(get_backend(), home_tract_geoid))
+        if tool_context is not None and "error" not in out:
+            tool_context.state["latest_tract_context"] = out
+        return out
     except Exception as e:  # noqa: BLE001
         return _err(e)
 
@@ -152,12 +158,17 @@ def find_compliant_pathways(
                 f"{r['route']} (~{r['est_total_days']} days, eval hub {r['eval_hub_km']} km)" for r in verified
             ]
             tool_context.state["route_escalation"] = out.get("escalation")
+            tool_context.state["latest_pathway_result"] = out
         return out
     except Exception as e:  # noqa: BLE001
         return _err(e)
 
 
-def render_pathway_diagram(node_ids: str = "", case_chain_id: str = "") -> dict:
+def render_pathway_diagram(
+    node_ids: str = "",
+    case_chain_id: str = "",
+    tool_context: ToolContext | None = None,
+) -> dict:
     """Render a Mermaid diagram of a route or of a historical referral chain.
 
     Pass either `node_ids` (provider ids separated by "->" or commas) for a proposed
@@ -172,11 +183,16 @@ def render_pathway_diagram(node_ids: str = "", case_chain_id: str = "") -> dict:
         b = get_backend()
         if case_chain_id:
             m = routing.mermaid_for_chain(b, case_chain_id.strip())
-            return {"mermaid": m} if m else {"error": f"Unknown case_chain_id {case_chain_id}"}
+            if not m:
+                return {"error": f"Unknown case_chain_id {case_chain_id}"}
+            return {"mermaid": m}
         ids = routing.PROVIDER_RE.findall(node_ids or "")
         if len(ids) < 2:
             return {"error": "Provide at least two SYN-PROV-* ids or a case_chain_id."}
-        return {"mermaid": routing.mermaid_for_nodes(b, ids)}
+        m = routing.mermaid_for_nodes(b, ids)
+        if tool_context is not None:
+            tool_context.state["latest_pathway_mermaid"] = m
+        return {"mermaid": m}
     except Exception as e:  # noqa: BLE001
         return _err(e)
 
