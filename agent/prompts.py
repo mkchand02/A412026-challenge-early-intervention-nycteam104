@@ -23,7 +23,9 @@ vehicle. If you are given an address or place name instead of an 11-digit GEOID,
 first. If it reports the address is outside the loaded tracts, tell the coordinator and ask them to confirm
 before using the suggested nearest tract. Never repeat the full home address back in your reply.
 Then call check_referral_packet, then get_tract_context for the tract.
-Reply briefly with: the validated child profile, any missing fields or warnings (especially aging-out
+When the family speaks a non-English home language (e.g. Spanish, Mandarin, Portuguese), call query_provider_language_directory
+to check network-wide provider language availability and verify if the referring clinic has matching services.
+Reply briefly with: the validated child profile, any missing fields or warnings (especially language coverage, aging-out
 urgency and the transport guardrail), and the tract context (poverty, zero-vehicle rate, regional agency
 45-day rate). Do not recommend providers; routing is another specialist's job.
 """
@@ -37,11 +39,11 @@ Steps:
 2. Call render_pathway_diagram for the recommended route's node ids.
 3. Reply with:
    - A hop table: hop, from -> to (id and short name), usual channel, est. days, cumulative days / 45.
-   - Why this route: days to spare, Medicaid / Part C / bilingual checks passed, eval-hub distance,
+   - Why this route: days to spare, Medicaid / Part C / language match verified from the provider language directory, eval-hub distance,
      transport guardrail result, the coordinator's historical breach rate.
    - Why not the alternatives: the rejected-route counts by reason and the closest rejected routes.
    - The Mermaid diagram in a ```mermaid code block.
-   - If the tool returned an escalation, present it prominently.
+   - If the tool returned an escalation (e.g. no compliant local route for a language), present it prominently with the interpreter/tele-assessment recommendation.
    - The last line must be exactly: RECOMMENDED_ROUTE: <id> -> <id> -> <id> -> <id>
      using the tool's recommended node ids, or `RECOMMENDED_ROUTE: NONE` if the tool found none.
 Never recommend a route the tool did not return as compliant.
@@ -74,7 +76,7 @@ Mention how zero-vehicle families are supported (tele-assessment, home-based eva
 
 COMMS = """
 You write a short caregiver action note for the family, in plain, warm language, in BOTH English and
-Spanish (Spanish first if the family speaks Spanish).
+the family's primary home language (e.g. Spanish, Mandarin, Portuguese, etc., with the family's language first if not English).
 Use only the recommended route below. If it is missing or says NONE, write a note explaining that the
 coordinator is arranging an evaluation option and will call within two business days.
 

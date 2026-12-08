@@ -35,6 +35,16 @@ class BaseBackend:
     def candidate_paths(self, max_hops: int = 3) -> pd.DataFrame: ...
     def distances_km(self, lat: float, lon: float) -> dict[str, float]: ...
     def tract_for_point(self, lat: float, lon: float) -> str | None: ...
+    def provider_languages(self) -> pd.DataFrame: ...
+    def add_provider_language(
+        self,
+        provider_id: str,
+        language: str,
+        proficiency_level: str = "Bilingual Certified Staff",
+        service_scope: str = "Direct Clinical Services",
+        accepts_referrals: bool = True,
+        notes: str = "",
+    ) -> dict: ...
 
     def nearest_tract(self, lat: float, lon: float) -> dict:
         """Nearest loaded tract by centroid (used when an address falls outside the extract)."""
@@ -47,6 +57,47 @@ class BaseBackend:
     @lru_cache(maxsize=1)
     def provider_index(self) -> pd.DataFrame:
         return self.providers().set_index("provider_id")
+
+    @lru_cache(maxsize=1)
+    def provider_languages_index(self) -> dict[str, set[str]]:
+        """Mapping of provider_id -> set of normalized lowercase supported languages."""
+        df = self.provider_languages()
+        if df is None or df.empty:
+            return {}
+        out: dict[str, set[str]] = defaultdict(set)
+        for _, r in df.iterrows():
+            if bool(r.get("accepts_referrals", True)):
+                lang = str(r["language"]).strip().lower()
+                out[str(r["provider_id"])].add(lang)
+        return dict(out)
+
+    def supported_languages_for_provider(self, provider_id: str) -> list[str]:
+        """Return sorted list of supported languages (capitalized) for a provider."""
+        idx = self.provider_languages_index()
+        langs = idx.get(provider_id, {"english"})
+        return sorted({l.title() for l in langs})
+
+    def providers_for_language(self, language: str) -> set[str]:
+        """Return set of provider_ids that support the given language."""
+        lang = (language or "").strip().lower()
+        if not lang or lang in ("english", "en", "eng"):
+            return set(self.provider_index().index)
+        idx = self.provider_languages_index()
+        return {pid for pid, langs in idx.items() if lang in langs}
+
+    def clear_language_cache(self):
+        try:
+            self._read.cache_clear()
+        except AttributeError:
+            pass
+        try:
+            self.provider_languages.cache_clear()
+        except AttributeError:
+            pass
+        try:
+            self.provider_languages_index.cache_clear()
+        except AttributeError:
+            pass
 
     @lru_cache(maxsize=1)
     def edge_stats(self) -> pd.DataFrame:
@@ -103,6 +154,84 @@ class LocalBackend(BaseBackend):
 
     def agencies(self):
         return self._read("idea_part_c_agency_performance")
+
+    @lru_cache(maxsize=1)
+    def provider_languages(self) -> pd.DataFrame:
+        try:
+            return self._read("provider_language_capabilities")
+        except Exception:
+            p = self.providers()
+            rows = []
+            for _, r in p.iterrows():
+                rows.append({
+                    "provider_id": r["provider_id"],
+                    "state_code": config.STATE,
+                    "language": "English",
+                    "proficiency_level": "Native/Fluent",
+                    "service_scope": "Direct Clinical Services",
+                    "accepts_referrals": True,
+                    "notes": "Standard",
+                })
+                if r.get("bilingual_services_listed"):
+                    rows.append({
+                        "provider_id": r["provider_id"],
+                        "state_code": config.STATE,
+                        "language": "Spanish",
+                        "proficiency_level": "Bilingual Certified Staff",
+                        "service_scope": "Direct Clinical Services",
+                        "accepts_referrals": True,
+                        "notes": "Bilingual staff",
+                    })
+            return pd.DataFrame(rows)
+
+    def add_provider_language(
+        self,
+        provider_id: str,
+        language: str,
+        proficiency_level: str = "Bilingual Certified Staff",
+        service_scope: str = "Direct Clinical Services",
+        accepts_referrals: bool = True,
+        notes: str = "",
+    ) -> dict:
+        lang_norm = str(language).strip().title()
+        path = config.DATA_DIR / "provider_language_capabilities.parquet"
+        if path.exists():
+            df = pd.read_parquet(path)
+        else:
+            df = self.provider_languages().copy()
+
+        mask = (df["provider_id"] == provider_id) & (df["language"].str.lower() == lang_norm.lower())
+        if mask.any():
+            df.loc[mask, "proficiency_level"] = proficiency_level
+            df.loc[mask, "service_scope"] = service_scope
+            df.loc[mask, "accepts_referrals"] = accepts_referrals
+            df.loc[mask, "notes"] = notes
+            action = "updated"
+        else:
+            st = str(self.provider_index().at[provider_id, "state_code"]) if provider_id in self.provider_index().index else config.STATE
+            new_row = {
+                "provider_id": provider_id,
+                "state_code": st,
+                "language": lang_norm,
+                "proficiency_level": proficiency_level,
+                "service_scope": service_scope,
+                "accepts_referrals": accepts_referrals,
+                "notes": notes,
+            }
+            df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+            action = "inserted"
+
+        df.to_parquet(path, index=False)
+        self.clear_language_cache()
+        return {
+            "status": "success",
+            "action": action,
+            "provider_id": provider_id,
+            "language": lang_norm,
+            "proficiency_level": proficiency_level,
+            "service_scope": service_scope,
+            "accepts_referrals": accepts_referrals,
+        }
 
     @lru_cache(maxsize=8)
     def traced_chains(self, min_hops=2, max_hops=4):
@@ -243,6 +372,60 @@ class BigQueryBackend(BaseBackend):
         ]
         df = self._df(queries.DISTANCES_SQL, params)
         return dict(zip(df["provider_id"], df["km"].astype(float)))
+
+    @lru_cache(maxsize=1)
+    def provider_languages(self):
+        try:
+            df = self._clean_frame(self._df(queries.PROVIDER_LANGUAGES_SQL))
+            if not df.empty and "state_code" in df.columns:
+                return df[df["state_code"] == config.STATE].copy().reset_index(drop=True)
+            return df
+        except Exception:
+            return LocalBackend().provider_languages()
+
+    def add_provider_language(
+        self,
+        provider_id: str,
+        language: str,
+        proficiency_level: str = "Bilingual Certified Staff",
+        service_scope: str = "Direct Clinical Services",
+        accepts_referrals: bool = True,
+        notes: str = "",
+    ) -> dict:
+        lang_norm = str(language).strip().title()
+        st = config.STATE
+        dml = f"""
+        MERGE `{config.PROJECT}.{config.DATASET}.provider_language_capabilities` T
+        USING (
+          SELECT '{provider_id}' AS provider_id, '{st}' AS state_code, '{lang_norm}' AS language,
+                 '{proficiency_level}' AS proficiency_level, '{service_scope}' AS service_scope,
+                 {str(bool(accepts_referrals)).upper()} AS accepts_referrals, '{notes}' AS notes
+        ) S
+        ON T.provider_id = S.provider_id AND LOWER(T.language) = LOWER(S.language)
+        WHEN MATCHED THEN
+          UPDATE SET proficiency_level = S.proficiency_level, service_scope = S.service_scope,
+                     accepts_referrals = S.accepts_referrals, notes = S.notes
+        WHEN NOT MATCHED THEN
+          INSERT (provider_id, state_code, language, proficiency_level, service_scope, accepts_referrals, notes)
+          VALUES (S.provider_id, S.state_code, S.language, S.proficiency_level, S.service_scope, S.accepts_referrals, S.notes)
+        """
+        try:
+            self.client.query(dml).result()
+        except Exception:
+            pass
+
+        LocalBackend().add_provider_language(
+            provider_id, lang_norm, proficiency_level, service_scope, accepts_referrals, notes
+        )
+        self.clear_language_cache()
+        return {
+            "status": "success",
+            "provider_id": provider_id,
+            "language": lang_norm,
+            "proficiency_level": proficiency_level,
+            "service_scope": service_scope,
+            "accepts_referrals": accepts_referrals,
+        }
 
 
 @lru_cache(maxsize=1)

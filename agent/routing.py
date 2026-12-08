@@ -57,9 +57,23 @@ def _name(b: BaseBackend, pid: str) -> str:
         return pid
 
 
+def _normalize_language(lang: str) -> str:
+    l = (lang or "").strip().title()
+    if not l or l.lower() in ("english", "en", "eng"):
+        return "English"
+    if l.lower() in ("spanish", "es", "spa", "espanol", "español"):
+        return "Spanish"
+    if l.lower() in ("portuguese", "pt", "por", "português"):
+        return "Portuguese"
+    if l.lower() in ("mandarin", "cmn", "zh", "chinese"):
+        return "Mandarin"
+    if l.lower() in ("cantonese", "yue"):
+        return "Cantonese"
+    return l
+
+
 def _needs_bilingual(home_language: str) -> bool:
-    lang = (home_language or "").strip().lower()
-    return lang not in ("", "english", "en", "eng")
+    return _normalize_language(home_language) != "English"
 
 
 def _normalize_geoid(geoid) -> str:
@@ -394,19 +408,35 @@ def check_referral_packet(
         )
 
     clinic = None
+    lang_norm = _normalize_language(home_language)
+    lang_info = {}
+    if home_language:
+        prov_for_lang = b.providers_for_language(lang_norm)
+        lang_info = {
+            "requested_language": lang_norm,
+            "network_providers_count": len(prov_for_lang),
+        }
+        if lang_norm != "English" and len(prov_for_lang) == 0:
+            warnings.append(
+                f"Language alert: No network providers currently list {lang_norm} in the provider language directory. "
+                "Referral will require tele-assessment with certified interpreter or out-of-network escalation."
+            )
+
     if referring_clinic_id:
         prov = b.provider_index()
         if referring_clinic_id not in prov.index:
             warnings.append(f"Unknown referring clinic {referring_clinic_id}")
         else:
             p = prov.loc[referring_clinic_id]
+            clinic_langs = b.supported_languages_for_provider(referring_clinic_id)
             clinic = {
                 "provider_id": referring_clinic_id,
                 "name": p["synthetic_organization_name"],
                 "bilingual_services_listed": bool(p["bilingual_services_listed"]),
+                "supported_languages": clinic_langs,
                 "accepts_medicaid": bool(p["accepts_medicaid"]),
             }
-            if _needs_bilingual(home_language) and not p["bilingual_services_listed"]:
+            if _needs_bilingual(home_language) and lang_norm not in clinic_langs and not p["bilingual_services_listed"]:
                 warnings.append("Referring clinic lists no bilingual services: confirm the family's language on the packet before it is sent.")
 
     return {
@@ -511,9 +541,11 @@ def find_compliant_pathways(
         if not_enrolled:
             reasons.append(f"not Part C enrolled: {', '.join(not_enrolled)}")
         if bilingual:
-            bad = [n for n in nodes[1:] if not prov.at[n, "bilingual_services_listed"]]
+            lang_norm = _normalize_language(home_language)
+            supporting_pids = b.providers_for_language(lang_norm)
+            bad = [n for n in nodes[1:] if n not in supporting_pids]
             if bad:
-                reasons.append(f"no bilingual services at {', '.join(bad)}")
+                reasons.append(f"no bilingual services at {', '.join(bad)} (needs {lang_norm})")
 
         hops, cum = [], 0.0
         for s, t in zip(nodes[:-1], nodes[1:]):
@@ -562,11 +594,12 @@ def find_compliant_pathways(
 
     escalation = None
     if not compliant:
+        lang_note = f" with certified {lang_norm} interpreter" if lang_norm != "English" else ""
         escalation = {
             "status": "NO_COMPLIANT_LOCAL_ROUTE",
             "options": [
-                "Escalate to the regional Part C lead agency for an out-of-network evaluator",
-                "Request a tele-assessment or home-based multidisciplinary evaluation",
+                f"Escalate to the regional Part C lead agency for an out-of-network evaluator{lang_note}",
+                f"Request a tele-assessment or home-based multidisciplinary evaluation{lang_note}",
                 "Arrange Medicaid non-emergency medical transportation (NEMT) for the evaluation",
                 "Document the exceptional-family-circumstance or capacity delay honestly in the record",
             ],

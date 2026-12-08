@@ -67,9 +67,9 @@ def build_intake_agent() -> LlmAgent:
     return LlmAgent(
         name="intake_agent",
         model=config.MODEL,
-        description="Validates a new Part C referral packet (tract, age/aging-out, language, Medicaid) and tract context.",
+        description="Validates a new Part C referral packet (tract, age/aging-out, language, Medicaid), checks provider language coverage, and tract context.",
         instruction=prompts.INTAKE,
-        tools=[tools.resolve_home_tract, tools.check_referral_packet, tools.get_tract_context],
+        tools=[tools.resolve_home_tract, tools.check_referral_packet, tools.get_tract_context, tools.query_provider_language_directory],
         output_key="intake_summary",
     )
 
@@ -78,9 +78,9 @@ def build_pathway_router() -> LlmAgent:
     return LlmAgent(
         name="pathway_router",
         model=config.MODEL,
-        description="Finds a verified <=45-day Clinic -> Coordinator -> Eval Hub -> Vendor route for one child.",
+        description="Finds a verified <=45-day Clinic -> Coordinator -> Eval Hub -> Vendor route for one child matching language and Medicaid.",
         instruction=prompts.ROUTER,
-        tools=[tools.find_compliant_pathways, tools.render_pathway_diagram, tools.get_tract_context],
+        tools=[tools.find_compliant_pathways, tools.render_pathway_diagram, tools.get_tract_context, tools.query_provider_language_directory],
         output_key="recommended_route",
         after_agent_callback=verify_recommended_route,
     )
@@ -90,10 +90,11 @@ def build_network_auditor() -> LlmAgent:
     return LlmAgent(
         name="network_auditor",
         model=config.MODEL,
-        description="Traces breached multi-hop referral chains, ranks bounce hubs, simulates one network fix.",
+        description="Traces breached multi-hop referral chains, ranks bounce hubs, audits language bottlenecks, simulates network fixes.",
         instruction=prompts.AUDITOR,
         tools=[tools.trace_breached_chains, tools.find_bounce_hubs, tools.simulate_hub_fix,
-               tools.render_pathway_diagram, *_mcp()],
+               tools.render_pathway_diagram, tools.query_provider_language_directory,
+               tools.register_provider_language, *_mcp()],
         before_tool_callback=readonly_no_audit_guard,
         output_key="bounce_hub_finding",
     )
@@ -115,7 +116,7 @@ def build_family_comms() -> LlmAgent:
     return LlmAgent(
         name="family_comms",
         model=config.MODEL,
-        description="Writes a plain-language English + Spanish caregiver action note from the recommended route.",
+        description="Writes a plain-language English + primary home language caregiver action note from the recommended route.",
         instruction=prompts.COMMS,
         output_key="caregiver_note",
     )
