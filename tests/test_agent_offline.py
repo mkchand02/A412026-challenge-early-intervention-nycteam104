@@ -151,6 +151,28 @@ def test_resolve_home_tract_google_then_census_fallback():
             assert "lat" not in out and "lng" not in out  # coordinates are not returned
 
 
+def test_geocoding_can_be_disabled():
+    from agent import geocode, prompts
+    from agent.subagents import build_intake_agent
+
+    old = config.GEOCODING_ENABLED
+    try:
+        config.GEOCODING_ENABLED = False
+        intake = build_intake_agent()
+        names = [getattr(t, "__name__", getattr(t, "name", "")) for t in intake.tools]
+        assert "resolve_home_tract" not in names
+        assert "resolve_home_tract" not in intake.instruction
+        assert "resolve_home_tract" not in prompts.root_instruction(False)
+        assert "disabled" in geocode.resolve(get_backend(), "1 Main St")["error"]
+
+        config.GEOCODING_ENABLED = True
+        names = [getattr(t, "__name__", getattr(t, "name", "")) for t in build_intake_agent().tools]
+        assert "resolve_home_tract" in names
+        assert "__" not in prompts.intake_instruction(True) + prompts.root_instruction(True)
+    finally:
+        config.GEOCODING_ENABLED = old
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in list(globals().items()):
