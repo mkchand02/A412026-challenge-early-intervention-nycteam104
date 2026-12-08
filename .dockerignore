@@ -1,0 +1,25 @@
+.git/
+.gitignore
+.venv/
+.venv*/
+venv/
+env/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+
+# Never upload local secrets or ADK session state to Cloud Build
+.env
+.env.*
+**/.env
+**/.env.*
+*.json.key
+service-account*.json
+credentials.json
+agent/.adk/
+
+# Dev-only directories
+notebooks/
+tests/

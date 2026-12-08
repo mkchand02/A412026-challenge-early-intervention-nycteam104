@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>First Milestones · NY IDEA Part C Assistant</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+    <script defer src="/static/pathway-renderer.js"></script>
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-inner">
+        <a class="brand" href="/" title="First Milestones">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <circle cx="5.5" cy="17.5" r="2.75" fill="#FDE68A" />
+              <circle cx="12" cy="12" r="2.75" fill="#FFFFFF" />
+              <circle cx="18.5" cy="6.5" r="2.75" fill="#86EFAC" />
+              <path
+                d="M7.6 15.7L10 13.7M14.1 10.2L16.4 8.3"
+                stroke="#FFFFFF"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <span class="brand-name">First Milestones</span>
+              <span class="brand-tag" id="state-tag">NY · Part C</span>
+            </div>
+            <span class="brand-subtitle">Early Intervention Triage &amp; 45-Day Pathway Assistant</span>
+          </div>
+        </a>
+
+        <div class="header-actions">
+          <div class="status-pill" id="backend-pill" title="Active ReferralGraph backend">
+            <span class="status-dot" id="backend-dot"></span>
+            <span id="backend-label">Connecting…</span>
+          </div>
+          <button type="button" class="btn btn-sm" id="new-chat-btn" title="Start a fresh conversation">
+            New Chat
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace" id="top-chat">
+      <section class="chat-shell" aria-label="First Milestones Coordinator Chat">
+        <div class="chat-toolbar">
+          <div class="chat-toolbar-left">
+            <span class="mode-indicator-badge">Coordinator Chat</span>
+            <span>Recommended pathways automatically appear below this chat.</span>
+          </div>
+          <div class="chat-toolbar-right">
+            <button
+              type="button"
+              class="btn btn-soft btn-sm"
+              id="quick-preview-btn"
+              title="Load a verified Bronx pathway from the real backend without waiting for the LLM"
+            >
+              Instant Pathway Preview
+            </button>
+          </div>
+        </div>
+
+        <div class="chat-messages" id="chat-messages">
+          <div class="welcome-state" id="welcome-state">
+            <div class="welcome-hero">
+              <span class="welcome-eyebrow">IDEA Part C · 45-Day Compliance Assistant</span>
+              <h1>Coordinate verified early intervention pathways</h1>
+              <p>
+                Ask First Milestones to route a newly referred child within the 45-day federal clock,
+                expose multi-hop bounce hubs, simulate network fixes, or draft bilingual caregiver notes.
+              </p>
+            </div>
+
+            <div class="starter-grid">
+              <button
+                type="button"
+                class="starter-card"
+                data-prompt="Full brief: 22-month-old, speech delay, Spanish at home, Medicaid, no car, tract 36005019700."
+              >
+                <span class="starter-tag">Full 45-Day Brief · Bronx</span>
+                <span class="starter-title">22m · Speech delay · Spanish · Medicaid · No car</span>
+                <span class="starter-sub">Runs intake, pathway routing, bounce-hub fix, equity audit &amp; EN/ES caregiver note</span>
+              </button>
+
+              <button
+                type="button"
+                class="starter-card"
+                data-prompt="Find a compliant route for a 26-month-old with an autism screen, Spanish at home, Medicaid, no car, tract 36089490900."
+              >
+                <span class="starter-tag">Rural Transport Guardrail · North Country</span>
+                <span class="starter-title">26m · Autism screen · St. Lawrence County</span>
+                <span class="starter-sub">Tests rural distance barrier and tele-assessment / Medicaid NEMT escalation</span>
+              </button>
+
+              <button
+                type="button"
+                class="starter-card"
+                data-prompt="Where are cases bouncing in our state, and why does Coordinator 012 look healthy in a flat waitlist table?"
+              >
+                <span class="starter-tag">Network Bottlenecks</span>
+                <span class="starter-title">Find hidden referral bottlenecks behind long waits</span>
+                <span class="starter-sub">Shows why waitlist size misleads and which intake handoffs delay cases past 45 days</span>
+              </button>
+
+              <button
+                type="button"
+                class="starter-card"
+                data-prompt="If we fix one intake hub, which saves the most delayed child-days, and how does it affect the Equity Audit?"
+              >
+                <span class="starter-tag">Improvement Impact &amp; Equity</span>
+                <span class="starter-title">Which single workflow fix helps the most children?</span>
+                <span class="starter-sub">Compares electronic referral upgrades and shows post-output equity results</span>
+              </button>
+            </div>
+
+            <div class="preview-strip">
+              <div class="preview-strip-text">
+                <strong>Try an instant pathway preview:</strong>
+                Load a verified NY route directly from the routing engine to see the pathway breakdown below:
+              </div>
+              <div class="preview-strip-actions">
+                <button type="button" class="btn btn-sm" data-demo="bronx_speech">Bronx 22m (Compliant)</button>
+                <button type="button" class="btn btn-sm" data-demo="north_country_autism">North Country (Transport Alert)</button>
+                <button type="button" class="btn btn-sm" data-demo="aging_out_motor">34m (Aging-Out Urgent)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-composer-wrap">
+          <form class="composer-form" id="chat-form">
+            <textarea
+              id="chat-input"
+              class="composer-input"
+              rows="1"
+              placeholder="Ask about a child referral (tract GEOID or address, age, language, Medicaid) or audit the NY network…"
+              aria-label="Message First Milestones"
+            ></textarea>
+            <button type="submit" class="btn btn-primary composer-send" id="send-btn">
+              <span>Send</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="22" y1="2" x2="11" y2="13" />
+                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>
+            </button>
+          </form>
+          <div class="composer-footer">
+            <span>Enter to send · Shift+Enter for new line</span>
+            <span>Demo provider &amp; referral data (synthetic) · Real US Census ACS neighborhood data</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Recommended Pathway Section (Appended to Page) -->
+      <section
+        class="appended-pathway-section"
+        id="appended-pathway-section"
+        aria-label="Recommended Pathway"
+      >
+        <div class="appended-divider">
+          <div class="appended-divider-left">
+            <h2 class="appended-title">Recommended Pathway</h2>
+            <div class="pathway-history-tabs" id="appended-history-tabs"></div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <button type="button" class="btn btn-sm" id="print-pathway-btn">Print / PDF</button>
+            <button type="button" class="btn btn-sm" id="back-to-chat-btn">&uarr; Back to Chat</button>
+          </div>
+        </div>
+        <div class="appended-card-host" id="appended-pathway-host"></div>
+      </section>
+    </main>
+  </body>
+</html>
