@@ -1,21 +1,24 @@
-# Your agent goes here
+# Challenge 04 — Early Intervention & Developmental Screening Triage Agent
 
-This folder is empty on purpose.
+**Department of Developmental Services (DDS) Working Triage & Routing Assistant** powered by **Google Cloud BigQuery Property Graphs (`CREATE OR REPLACE PROPERTY GRAPH` + variable-length ISO GQL)** and **U.S. Census ACS Under-5 Poverty & Part C Screening Gap Demographics**.
 
-We built the on-ramp: real American Community Survey under-five neighborhood demographics, statewide HRSA NSCH developmental screening strata, synthetic IDEA Part C lead agencies calibrated to federal OSEP benchmarks, a 100% synthetic `CareNode` provider network and multi-hop `ReferralHandoff` log, an automatic zero-baseline Enterprise reservation setup, and a validation suite that checks graph key integrity before you start. We did not build the vehicle. The design decisions in your agent are what you will be judged on.
+## Challenge 04 Requirements Coverage
 
-## What has to be true of what you build here
+| Requirement | Implementation |
+|---|---|
+| **Mission: Conversational DDS Intake Assistant (Not a static dashboard)** | Stateful multi-turn working conversation (`/api/chat` + [agent_engine.py](agent_engine.py)) that updates child referral constraints mid-conversation, queries neighborhood demographics + the live referral graph, and identifies **who to ask when a referral changes at the last minute**. |
+| **Track 1 — Today's Referral** | Routes a 20-month-old needing bilingual Spanish developmental + speech evaluation under Medicaid (`CalViva` / `Anthem`) from their neighborhood (`93706` West Fresno, `93640` Mendota, etc.) inside the 45-day IDEA Part C clock. |
+| **Track 2 — This Quarter's Audit** | Variable-length `{2,4}`-hop ISO GQL audit across 484 referrals exposing **Central Valley Paper-Fax Intake Hub** (`77.8%` of regional >45-day breaches via its 84-case bounce loop with *Valley Oak Pediatric Diagnostics*). |
+| **Track 3 — This Outreach Season** | Joins Census ACS Under-5 Poverty (`B17001`), Spanish LEP (`C16002`), and Part C Screening Deficit with `{1,2}`-hop `<=45-day` evaluator capacity so mobile screening surges route directly to verified teams. |
+| **Required Differentiator: BigQuery Property Graphs** | Full DDL + `CREATE OR REPLACE PROPERTY GRAPH dds_ei.referral_network` + variable-length `{1,3}` and `{2,4}` ISO GQL queries in `bigquery/` (`01_ddl_and_seed_tables.sql`, `02_property_graph.sql`, `03_iso_gql_tracks.sql`), inspected live on every agent turn. |
+| **Deliverable ("You in hand"): 45-Day Pathway & Bottleneck Brief** | 1. Visual SVG multi-hop referral paths (*shown rather than described*)<br>2. Recommended `<=45-day` route + named last-minute warm-handoff contact<br>3. Regional bounce hub to fix first<br>4. Post-output equity audit (*who the bottlenecks land on*)<br>5. Plain-language Caregiver Action Note (English + Español) |
 
-- **An ADK agent**, in Python.
-- **At least one tool you built yourself.** A Python function tool or one you defined in MCP Toolbox both count. The obvious candidate wraps your multi-hop `GRAPH ... MATCH` query, while the more valuable one holds the triage and routing logic: matching a child's home tract, Medicaid coverage, and primary home language to a provider path that clears the 45-day IDEA Part C statutory clock, or isolating systemic re-referral bounce hubs. Consuming only prebuilt generic tools and calling that your design does not count.
-- **At least one Google-managed MCP server, consumed.** Do not author your own from scratch. Use BigQuery's built-in MCP server or the [MCP Toolbox for Databases](https://github.com/googleapis/mcp-toolbox).
-- **Deployed to Google Cloud**, on Agent Runtime or Cloud Run (your choice).
-- **Your required differentiator: BigQuery Property Graphs.** Your agent must execute genuine variable-length ISO GQL graph traversals (`CREATE OR REPLACE PROPERTY GRAPH` + `-{2,4}->` `MATCH` patterns). A single-hop query or a flat SQL `JOIN` with the word "graph" in a function name does not count, and it is the most common way a team misses the point while appearing to hit it.
+## Quick Start
 
-## The thing worth remembering while you build
+```bash
+cd /Users/ankitsoni/.gemini/antigravity/scratch/ei-referral-chain-agent
+python3 test_agent.py
+python3 server.py --port 8765
+```
 
-**A graph makes a hidden bottleneck visible. It does not make the policy or routing decision.**
-
-Sorting providers by `active_waitlist_count` points at busy downstream evaluation clinics, which are symptoms at hop 2 and hop 3. Traversing `case_chain_id` paths across `-{2,4}->` hops exposes intake coordinators whose internal wait is only five days (`median_internal_wait_days = 5`), yet whose `paper_fax` handoffs into non-bilingual or non-Medicaid hubs trigger 70-day multi-hop breaches of federal law. What you do *after* the traversal (recommending an eligible <=45-day route for today's toddler, quantifying which regional hub fix saves the most child-days, and stating plainly that provider and referral rows are 100% synthetic) is where this agent becomes useful instead of merely clever.
-
-See Section 13 of [`notebooks/c_ei_01_load_explore.ipynb`](../notebooks/c_ei_01_load_explore.ipynb) for the `CREATE PROPERTY GRAPH` DDL, ISO GQL syntax rules, and `case_chain_id` correlation guardrails.
+Open **http://127.0.0.1:8765** in your browser.

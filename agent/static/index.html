@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Challenge 04 · DDS Early Intervention Triage & Google ADK Agent</title>
+  <link rel="stylesheet" href="/styles.css?v=adk2" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="eyebrow">Google Cloud · Challenge 04 · Google ADK + BigQuery Property Graph</div>
+      <h1>DDS Early Intervention Triage & Routing Agent</h1>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+      <span class="badge badge-green" id="adk-mode-badge">ADK Agent Active</span>
+      <button class="btn-outline" id="btn-open-key">Set Gemini API Key</button>
+      <button class="btn-outline" id="btn-open-sql">Inspect ADK Code & BigQuery GQL</button>
+      <button class="btn-outline" id="btn-reset">Reset Session</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- LEFT: Stateful Coordinator Working Conversation with Google ADK Agent -->
+    <section class="chat-pane">
+      <div class="context-strip">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="color:var(--muted);">ADK Working Session (`dds_early_intervention_triage_agent`)</strong>
+          <span id="turn-badge" style="color:var(--primary);font-weight:600;">Turn 1</span>
+        </div>
+        <div class="pill-row" id="context-pills"></div>
+      </div>
+
+      <div class="starter-strip">
+        <div style="font-size:11px;color:var(--muted);font-weight:600;">
+          Click a Challenge 04 prompt or type any question below (Press Enter to send):
+        </div>
+        <div class="starter-grid" id="starter-chips"></div>
+      </div>
+
+      <div class="messages" id="chat-messages"></div>
+
+      <form class="composer" id="chat-form">
+        <textarea id="chat-input" placeholder="Type any prompt & press Enter (e.g. '15-month-old in Selma 93662 needs Spanish OT + speech under Anthem, no car' or 'List all providers')"></textarea>
+        <button type="submit" class="btn" id="btn-send">Send</button>
+      </form>
+    </section>
+
+    <!-- RIGHT: Live Deliverable — The 45-Day Pathway & Bottleneck Brief ("You in hand") -->
+    <section class="brief-pane" id="brief-pane"></section>
+  </main>
+
+  <!-- ADK Code & BigQuery Property Graph Modal -->
+  <div class="modal-backdrop" id="sql-modal">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:16px;">Google ADK Agent (`dds_triage_agent/`) & BigQuery ISO GQL</h2>
+        <button class="btn-outline" id="btn-close-sql">Close</button>
+      </div>
+      <div id="sql-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Optional Gemini API Key Modal -->
+  <div class="modal-backdrop" id="key-modal">
+    <div class="modal-card" style="max-width:520px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h2 style="margin:0;font-size:16px;">Connect Gemini API Key for Live ADK LLM</h2>
+        <button class="btn-outline" id="btn-close-key">Close</button>
+      </div>
+      <p style="font-size:12.5px;color:var(--muted);margin-top:0;">
+        The ADK tools work offline immediately via the Local ADK Tool Orchestrator. Paste a
+        <code>GEMINI_API_KEY</code> below to run live <code>gemini-2.5-flash</code> multi-turn function calling over the exact same <code>dds_triage_agent</code> tools.
+      </p>
+      <div style="display:flex;gap:8px;">
+        <input id="api-key-input" type="password" placeholder="AIza..." style="flex:1;background:#090e1a;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:13px;" />
+        <button class="btn" id="btn-save-key">Activate</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js?v=adk2"></script>
+</body>
+</html>
