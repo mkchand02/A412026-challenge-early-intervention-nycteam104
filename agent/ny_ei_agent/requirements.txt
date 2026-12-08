@@ -1,0 +1,5 @@
+google-adk>=1.18
+google-cloud-bigquery>=3.25
+db-dtypes>=1.2
+pandas>=2.1
+pyarrow>=15
