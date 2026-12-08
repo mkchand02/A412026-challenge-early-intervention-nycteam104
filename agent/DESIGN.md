@@ -118,7 +118,7 @@ agent/
     auditor.py          network_auditor
     equity.py           equity_auditor
     comms.py            family_comms
-  prompts.py            shared HONESTY_RULES block + per-agent instructions
+  prompts.py            shared working RULES block + per-agent instructions
   tools.py              existing 6 tools + check_referral_packet + render_pathway_diagram
   routing.py / queries.py / local_backend.py / config.py   (unchanged, extended)
   sql/create_graph.sql
@@ -197,3 +197,33 @@ Offline results (NY): 44 chains traced, 26 breaches. Coordinator 012 is the top 
 bash scripts/load.sh NY && bq query --use_legacy_sql=false < agent/sql/create_graph.sql
 adk deploy cloud_run --project $GOOGLE_CLOUD_PROJECT --region us-central1 --service_name first-milestones --with_ui ./agent
 ```
+
+---
+
+## 6. Fixes on top of the first version (milan-agent-dev)
+
+From the "Coca" test run:
+
+| Problem seen | Fix |
+|---|---|
+| Caregiver note mentioned a "sliding scale" | Rule in every prompt, plus an `after_model_callback` on `family_comms` that replaces any sliding-scale / co-pay sentence (EN + ES): Part C evaluation, the IFSP and service coordination are free to every family |
+| Transport flags explained inconsistently | `find_compliant_pathways` returns `transport` with both distances and their meaning: eval hub km = the family's one trip; therapy vendor km = staff travel, therapy at home |
+| No warning about a high-breach coordinator | `warnings` names the coordinator's past breaches ("6 of its 11 past chains, 6 after paper fax") when the rate is 50% or more |
+| Day estimates read as promises | `estimate_basis` on the recommended route; prompts say "historical averages, not a promise" |
+| Rejection counts did not add up | `candidates_evaluated = compliant_count + rejected_count`; `rejection_how_to_read` explains routes rejected for more than one reason |
+| Agent picked a clinic silently | With no referring clinic, intake and router use the nearest clinic and say so (`clinic_auto_selected`) |
+| Symptoms did not match the concern area | `check_referral_packet(symptoms=...)` flags the mismatch |
+| Guessed pronoun | `child_name` in the profile; every prompt: name or "the child", they/them |
+| Disclaimer repeated in every answer | `HONESTY_RULES` replaced by working rules; only the root says once that providers are synthetic; tools no longer return the note |
+
+From the code review:
+
+| Problem | Fix |
+|---|---|
+| BigQuery queries were not filtered to the state (the dataset can hold six) | Every SQL and GQL statement filters `state_code = A4I_STATE` (validated 2-letter code) |
+| Network auditor could `SELECT *` the ACS table through MCP and see `audit_*` | Table allowlist in `readonly_no_audit_guard`; MCP write tools hidden with `tool_filter` |
+| The ADK dev UI does not draw Mermaid | `render_pathway_diagram` also returns `hop_table_markdown` |
+| A failed routing call could leave an earlier child's routes "verified" | State is cleared at the start of each routing call |
+| Judges cannot see the graph query | `trace_breached_chains` and `find_compliant_pathways` return `graph_query` |
+
+Tests: `tests/test_fixes_offline.py` (14 tests) next to `tests/test_agent_offline.py`.

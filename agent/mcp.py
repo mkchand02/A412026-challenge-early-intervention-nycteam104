@@ -15,6 +15,23 @@ from . import config
 log = logging.getLogger(__name__)
 
 _WRITE_SQL = re.compile(r"\b(INSERT|UPDATE|DELETE|MERGE|CREATE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|EXPORT)\b", re.I)
+_WRITE_TOOL = re.compile(r"insert|delete|update|create|drop|alter|write|append|load|copy|export|patch", re.I)
+
+# Tables the network auditor may read through MCP. The ACS tract table (it holds audit_*)
+# and NSCH are not on the list, so even SELECT * cannot reach the demographic columns.
+AUDITOR_TABLES = {
+    "pediatric_and_ei_provider_directory",
+    "deidentified_part_c_referral_logs",
+    "idea_part_c_agency_performance",
+    "referralgraph",
+}
+_KNOWN_TABLES = AUDITOR_TABLES | {"acs_under5_tract_demographics", "nsch_developmental_screening_survey"}
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _read_only_tool(tool, _ctx=None) -> bool:
+    """tool_filter: hide MCP tools whose names suggest writes (keeps execute_sql, list_*, get_*)."""
+    return not _WRITE_TOOL.search(getattr(tool, "name", ""))
 
 
 def bigquery_mcp_toolset():
@@ -40,6 +57,7 @@ def bigquery_mcp_toolset():
         return McpToolset(
             connection_params=StreamableHTTPConnectionParams(url=config.BQ_MCP_URL),
             header_provider=headers,
+            tool_filter=_read_only_tool,
         )
     except Exception as e:  # noqa: BLE001
         log.warning("BigQuery MCP disabled: %s", e)
@@ -62,6 +80,11 @@ def readonly_no_audit_guard(tool, args, tool_context):
     blocked = readonly_sql_guard(tool, args, tool_context)
     if blocked:
         return blocked
-    if "audit_" in _sql_args(args).lower():
+    text = _sql_args(args)
+    if "audit_" in text.lower():
         return {"error": "Blocked: audit_* demographic columns are reserved for the post-output Equity Audit."}
+    used = {t.lower() for t in _IDENT.findall(text)} & _KNOWN_TABLES
+    if used - AUDITOR_TABLES:
+        return {"error": f"Blocked: the network auditor may not read {sorted(used - AUDITOR_TABLES)} "
+                         "(neighborhood demographics are for the post-output Equity Audit only)."}
     return None

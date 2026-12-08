@@ -58,6 +58,41 @@ def verify_recommended_route(callback_context) -> types.Content | None:
     return types.Content(role="model", parts=[types.Part.from_text(text=msg)])
 
 
+# Part C evaluation, the IFSP and service coordination are free to every family. The Coca test run
+# produced "sliding scale" wording, so any fee sentence in the family note is replaced in code.
+_FEE_SENTENCE = re.compile(
+    r"[^.!?\n]*\b(sliding[- ]scale|sliding[- ]fee|co-?pays?|copagos?|escala (m[oó]vil|variable|de pagos?)|"
+    r"tarifa (m[oó]vil|variable))\b[^.!?\n]*[.!?]?",
+    re.I,
+)
+_FREE_EN = "Evaluation, the family plan and service coordination are free for your family."
+_FREE_ES = "La evaluación, el plan familiar y la coordinación de servicios son gratuitos para su familia."
+
+
+def scrub_fee_language(text: str) -> str:
+    def repl(m: re.Match) -> str:
+        s = m.group(0)
+        spanish = bool(re.search(r"[áéíóúñ¿¡]|\b(la|el|su|para|familia|servicios|pueden?)\b", s, re.I))
+        lead = s[: len(s) - len(s.lstrip())]
+        return lead + (_FREE_ES if spanish else _FREE_EN)
+
+    return _FEE_SENTENCE.sub(repl, text or "")
+
+
+def fix_fee_language(callback_context, llm_response):
+    """after_model_callback on family_comms."""
+    content = getattr(llm_response, "content", None)
+    if not content or not content.parts:
+        return None
+    changed = False
+    for part in content.parts:
+        if part.text:
+            new = scrub_fee_language(part.text)
+            if new != part.text:
+                part.text, changed = new, True
+    return llm_response if changed else None
+
+
 def _mcp() -> list:
     ts = bigquery_mcp_toolset()
     return [ts] if ts else []
@@ -118,4 +153,5 @@ def build_family_comms() -> LlmAgent:
         description="Writes a plain-language English + Spanish caregiver action note from the recommended route.",
         instruction=prompts.COMMS,
         output_key="caregiver_note",
+        after_model_callback=fix_fee_language,
     )

@@ -37,10 +37,46 @@ CONCERN_DOMAINS = [
     "Motor Milestone Delay",
     "Feeding & Sensory",
 ]
-SYNTHETIC_NOTE = (
-    "All providers (SYN-PROV-*), agencies (SYN-PARTC-*) and referral chains are 100% synthetic. "
-    "Tract demographics are real US Census ACS data."
-)
+# Said once per conversation by the root agent; tools no longer repeat it in every result.
+DATA_NOTE = "synthetic providers and chains; real ACS tracts"
+COORD_BREACH_WARN_PCT = 50.0  # warn when half or more of a coordinator's past chains breached
+
+# Symptom words -> concern area, to catch a concern area that does not match what the family saw.
+_SYMPTOM_WORDS = {
+    "Expressive Speech/Language": ("word", "talk", "speech", "speak", "babbl", "language", "vocab", "sentence", "say"),
+    "Social-Communication / Autism Screen": (
+        "eye contact", "respond to name", "responds to name", "point", "social", "autism", "repetitive",
+        "lines up", "lining up", "flapping", "smile", "wave", "interest in other",
+    ),
+    "Motor Milestone Delay": ("walk", "crawl", "sit up", "sitting", "stand", "roll", "motor", "balance", "grasp", "clumsy", "pull up"),
+    "Feeding & Sensory": ("feed", "eat", "chew", "swallow", "picky", "texture", "sensory", "loud noise", "bottle", "spit", "gag"),
+}
+
+
+def symptom_domains(symptoms: str) -> list[str]:
+    s = (symptoms or "").lower()
+    return [d for d, words in _SYMPTOM_WORDS.items() if any(w in s for w in words)]
+
+
+def match_concern(text: str) -> str | None:
+    t = (text or "").strip().lower()
+    if not t:
+        return None
+    for d in CONCERN_DOMAINS:
+        if t == d.lower():
+            return d
+    for key, d in (("speech", 0), ("language", 0), ("autism", 1), ("social", 1), ("motor", 2), ("feeding", 3), ("sensory", 3)):
+        if key in t:
+            return CONCERN_DOMAINS[d]
+    return None
+
+
+def nearest_clinics(b: "BaseBackend", lat: float, lon: float, n: int = 3) -> list[dict]:
+    dist = b.distances_km(float(lat), float(lon))
+    prov = b.providers()
+    c = prov[prov["node_role"] == CLINIC].assign(km=lambda d: d["provider_id"].map(dist)).sort_values(["km", "provider_id"])
+    return [{"provider_id": r.provider_id, "km": _r(r.km), "bilingual": bool(r.bilingual_services_listed)}
+            for r in c.head(n).itertuples()]
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -361,23 +397,40 @@ def check_referral_packet(
     concern_domain: str,
     referring_clinic_id: str = "",
     family_has_vehicle: str = "unknown",
+    child_name: str = "",
+    symptoms: str = "",
 ) -> dict:
     missing, warnings = [], []
     geoid = _normalize_geoid(home_tract_geoid) if home_tract_geoid else ""
+    tract = None
     if not geoid:
         missing.append("home_tract_geoid")
     elif not GEOID_RE.match(geoid):
         warnings.append("home_tract_geoid must be an 11-character string (keep leading zeros)")
     elif geoid[:2] != str(b.tracts()["census_tract_geoid"].iloc[0])[:2]:
         warnings.append(f"Tract {geoid} is outside the loaded state ({config.STATE})")
-    elif _tract_row(b, geoid) is None:
-        warnings.append(f"Tract {geoid} not found in the ACS extract for {config.STATE}")
+    else:
+        tract = _tract_row(b, geoid)
+        if tract is None:
+            warnings.append(f"Tract {geoid} not found in the ACS extract for {config.STATE}")
     if not home_language:
         missing.append("home_language")
-    if concern_domain and concern_domain not in CONCERN_DOMAINS:
+
+    concern = match_concern(concern_domain)
+    if concern_domain and not concern:
         warnings.append(f"concern_domain '{concern_domain}' is not one of {CONCERN_DOMAINS}")
-    if not concern_domain:
-        missing.append("concern_domain")
+    seen = symptom_domains(symptoms)
+    if concern and seen and concern not in seen:
+        warnings.append(
+            f"Concern area mismatch: what the family noticed ({symptoms.strip()}) sounds like {' / '.join(seen)}, "
+            f"but the concern area chosen is {concern}. Confirm with the clinic or family; the evaluation is "
+            "multidisciplinary either way."
+        )
+    if not concern and len(seen) == 1:
+        concern = seen[0]
+        warnings.append(f"Concern area set to {concern} from the symptoms described; confirm it.")
+    if not concern:
+        missing.append("concern_domain (or a short description of what the family noticed)")
 
     age = int(child_age_months) if child_age_months is not None else -1
     months_left = config.PART_C_AGE_LIMIT_MONTHS - age if age >= 0 else None
@@ -386,14 +439,18 @@ def check_referral_packet(
     eligible_age = 0 <= age < config.PART_C_AGE_LIMIT_MONTHS
     aging_out = age >= config.AGING_OUT_WARNING_MONTHS and eligible_age
     if age >= config.PART_C_AGE_LIMIT_MONTHS:
-        warnings.append("Child is 36+ months: not Part C eligible; refer to the school district (IDEA Part B preschool).")
+        warnings.append("Child is 36+ months: not Part C eligible; refer to the school district (IDEA Part B preschool; in NY the CPSE).")
     if aging_out:
         warnings.append(
             f"Aging-out urgency: {months_left} month(s) left in Part C. Start the IFSP transition conference "
             "and notify the school district now; prioritise the fastest compliant route."
         )
+    if has_medicaid is None:
+        missing.append("has_medicaid")
+    if str(family_has_vehicle).lower() not in ("yes", "no", "true", "false", "1", "0"):
+        warnings.append("Vehicle unknown: ask the family; until then the tract zero-vehicle rate is used.")
 
-    clinic = None
+    clinic, clinic_auto = None, False
     if referring_clinic_id:
         prov = b.provider_index()
         if referring_clinic_id not in prov.index:
@@ -408,12 +465,24 @@ def check_referral_packet(
             }
             if _needs_bilingual(home_language) and not p["bilingual_services_listed"]:
                 warnings.append("Referring clinic lists no bilingual services: confirm the family's language on the packet before it is sent.")
+    elif tract is not None:
+        near = nearest_clinics(b, tract["latitude"], tract["longitude"], 1)[0]
+        clinic, clinic_auto = {"provider_id": near["provider_id"], "name": _name(b, near["provider_id"]), "km": near["km"]}, True
+        warnings.append(
+            f"No referring clinic given: the nearest screening clinic to the home tract is {near['provider_id']} "
+            f"({near['km']} km). It will be used unless the coordinator names the real one."
+        )
 
+    ask = list(missing)
     return {
-        "packet_complete": not missing,
+        "packet_complete": not missing and eligible_age and tract is not None,
         "missing_fields": missing,
         "warnings": warnings,
+        "ask_next": ("Could you tell me: " + ", ".join(ask) + "?") if ask else None,
         "child_profile": {
+            "child_name": (child_name or "").strip() or None,
+            "refer_to_child_as": (child_name or "").strip() or "the child",
+            "pronouns": "they/them (never guess from a name)",
             "home_tract_geoid": geoid,
             "child_age_months": age if age >= 0 else None,
             "months_left_in_part_c": months_left,
@@ -421,10 +490,12 @@ def check_referral_packet(
             "aging_out_urgent": aging_out,
             "home_language": home_language,
             "needs_bilingual_services": _needs_bilingual(home_language),
-            "has_medicaid": bool(has_medicaid),
-            "concern_domain": concern_domain,
+            "has_medicaid": None if has_medicaid is None else bool(has_medicaid),
+            "concern_domain": concern,
+            "symptoms": symptoms or None,
             "family_has_vehicle": family_has_vehicle,
             "referring_clinic": clinic,
+            "clinic_auto_selected": clinic_auto,
         },
         "data_rules": [
             "Language comes from the family, not ACS limited_english_rate (all 0.0 in this extract).",
@@ -458,7 +529,7 @@ def tract_context(b: BaseBackend, home_tract_geoid: str) -> dict:
             {"provider_id": r.provider_id, "km": _r(r.km), "bilingual": bool(r.bilingual_services_listed),
              "median_internal_wait_days": int(r.median_internal_wait_days)} for r in hubs.itertuples()
         ],
-        "source": "US Census ACS 5-Year (real). Providers are synthetic.",
+        "source": "US Census ACS 5-Year (real).",
     }
 
 
@@ -483,17 +554,25 @@ def find_compliant_pathways(
     es = b.edge_stats().set_index(["source_provider_id", "target_provider_id"])
     ch = chain_table(b)
     coord_hist = ch.assign(coord=ch["node_path"].map(lambda p: p[1])).groupby("coord")["breached"].mean().to_dict()
+    fax_out = ch.assign(coord=ch["node_path"].map(lambda p: p[1]),
+                        fax=ch["hops"].map(lambda hs: len(hs) > 1 and hs[1]["transmission_channel"] == "paper_fax"))
+    coord_counts = {c: (int(len(g)), int(g["breached"].sum()), int((g["breached"] & g["fax"]).sum()))
+                    for c, g in fax_out.groupby("coord")}
 
     bilingual = _needs_bilingual(home_language)
     no_car = str(family_has_vehicle).lower() in ("no", "false", "0") or (
         str(family_has_vehicle).lower() not in ("yes", "true", "1") and tract["no_vehicle_rate"] >= config.TRANSPORT_NO_VEHICLE_RATE
     )
 
+    clinic_auto = not referring_clinic_id
+    if clinic_auto:
+        # The referral comes from one clinic; if the coordinator did not name it, use the nearest and say so.
+        referring_clinic_id = nearest_clinics(b, tract["latitude"], tract["longitude"], 1)[0]["provider_id"]
+
     cands = b.candidate_paths(3)
     if require_evaluation:
         cands = cands[cands["n_hops"] == 3]
-    if referring_clinic_id:
-        cands = cands[cands["clinic_id"] == referring_clinic_id]
+    cands = cands[cands["clinic_id"] == referring_clinic_id]
     if cands.empty:
         return {"error": "No candidate graph paths for these inputs.", "referring_clinic_id": referring_clinic_id}
 
@@ -559,6 +638,56 @@ def find_compliant_pathways(
         for reason in r["rejected_because"]:
             reason_counts[next(v for k, v in categories.items() if k in reason)] += 1
     rejected.sort(key=lambda r: r["est_total_days"])
+    multi = sum(1 for r in rejected if len(r["rejected_because"]) > 1)
+    n_cand = len(compliant) + len(rejected)
+    how_to_read = f"{n_cand} candidate routes = {len(compliant)} compliant + {len(rejected)} rejected. "
+    if multi:
+        how_to_read += (f"{multi} of the rejected routes failed more than one check, so the reason counts add up to "
+                        f"{sum(reason_counts.values())}, more than {len(rejected)}.")
+    elif rejected:
+        how_to_read += "Each rejected route failed exactly one check."
+    else:
+        how_to_read += "No route was rejected."
+
+    rec = compliant[0] if compliant else None
+    warnings, transport = [], None
+    if clinic_auto:
+        warnings.append(
+            f"No referring clinic was given, so the nearest screening clinic to the home tract ({referring_clinic_id}, "
+            f"{_r(dist.get(referring_clinic_id))} km) was used. Confirm the real referring clinic."
+        )
+    if rec:
+        rec["estimate_basis"] = (
+            f"Sum of average historical handoff waits per hop ({sum(h['observed_handoffs'] for h in rec['hops'])} "
+            "past handoffs). A historical average, not a promise or a live slot."
+        )
+        warnings.append(rec["estimate_basis"])
+        if (rec["coordinator_historical_breach_rate_pct"] or 0) >= COORD_BREACH_WARN_PCT:
+            n, br, fx = coord_counts.get(rec["node_ids"][1], (0, 0, 0))
+            rec["coordinator_high_breach_rate"] = True
+            warnings.append(
+                f"Coordinator {rec['node_ids'][1]} breached 45 days in {br} of its {n} past chains "
+                f"({rec['coordinator_historical_breach_rate_pct']}%), {fx} of them after a paper-fax handoff. "
+                "Send this referral electronically and confirm the eval hub slot before forwarding."
+            )
+        if rec["any_paper_fax_hop"]:
+            warnings.append("A hop on this route usually goes by paper fax: ask for an electronic referral instead.")
+        transport = {
+            "family_without_vehicle": no_car,
+            "eval_hub_km": rec["eval_hub_km"],
+            "therapy_vendor_km": rec["therapy_vendor_km"],
+            "eval_hub_meaning": (
+                "The evaluation is the one trip the family may need to make. It is flagged when the family has "
+                f"no car and the hub is over {config.TRANSPORT_MAX_KM:g} km."
+            ),
+            "therapy_vendor_meaning": (
+                "Part C therapy is delivered in the child's natural environment (home or childcare), so this is "
+                "how far the vendor's staff travel, not a family trip."
+            ),
+            "transport_barrier": rec["transport_risk"],
+        }
+        if child_age_months and child_age_months >= config.AGING_OUT_WARNING_MONTHS:
+            warnings.append("The child is 33+ months: schedule the transition conference with the school district now.")
 
     escalation = None
     if not compliant:
@@ -584,24 +713,29 @@ def find_compliant_pathways(
         "backend": b.name,
         "inputs": {"home_tract_geoid": geoid, "needs_medicaid": needs_medicaid, "needs_bilingual_services": bilingual,
                    "require_evaluation": require_evaluation, "family_without_vehicle_assumed": no_car,
-                   "referring_clinic_id": referring_clinic_id or "any"},
+                   "referring_clinic_id": referring_clinic_id, "clinic_auto_selected": clinic_auto},
         "method": (
             "ISO GQL -[ReferralHandoff]->{2,3} from screening clinic to EI therapy vendor over non-bounce edges "
             "(uncorrelated on purpose: prospective routing), expected days = sum of observed mean handoff waits; "
             "hard filters applied in code."
         ),
-        "candidates_evaluated": len(compliant) + len(rejected),
+        "candidates_evaluated": n_cand,
         "compliant_count": len(compliant),
-        "recommended": compliant[0] if compliant else None,
+        "rejected_count": len(rejected),
+        "recommended": rec,
         "alternatives": compliant[1:top_n],
         "rejected_summary": dict(reason_counts),
+        "rejected_with_more_than_one_reason": multi,
+        "rejection_how_to_read": how_to_read,
+        "transport": transport,
+        "warnings": warnings,
         "closest_rejected": [{k: r[k] for k in ("route", "est_total_days", "rejected_because")} for r in rejected[:4]],
         "escalation": escalation,
         "notes": [
             "Therapy under IDEA Part C is usually delivered in the child's natural environment (home/childcare); "
             "therapy_vendor_km is the vendor's base, not necessarily a family trip.",
             "bilingual_services_listed does not name the language: confirm Spanish availability by phone.",
-            SYNTHETIC_NOTE,
+            "Part C evaluation, the IFSP and service coordination are free to every family.",
         ],
     }
     return out
@@ -703,6 +837,39 @@ def mermaid_for_nodes(b: BaseBackend, node_ids: list[str]) -> str:
     lines.append(f'  CLOCK(["45-day clock: ~{cum:.0f} days"])')
     lines.append(f"  style CLOCK fill:{color},color:#fff")
     return "\n".join(lines)
+
+
+def _hop_table(rows: list[tuple]) -> str:
+    out = ["| Hop | From | To | Usual channel | Days | Cumulative / 45 |", "|---|---|---|---|---|---|"]
+    for i, (a, b_, ch, d, cum, note) in enumerate(rows, 1):
+        out.append(f"| {i} | {a} | {b_} | {ch} | {d:g} | {cum:g} / {config.CLOCK_DAYS}{note} |")
+    return "\n".join(out)
+
+
+def hop_table_for_nodes(b: BaseBackend, node_ids: list[str]) -> tuple[str, float]:
+    """Plain markdown hop table (the ADK dev UI does not draw Mermaid). Same numbers as the router."""
+    es = b.edge_stats().set_index(["source_provider_id", "target_provider_id"])
+    rows, cum = [], 0.0
+    for s_, t in zip(node_ids[:-1], node_ids[1:]):
+        st = es.loc[(s_, t)] if (s_, t) in es.index else None
+        d = round(float(st["mean_days"]), 1) if st is not None else 0.0
+        cum = round(cum + d, 1)
+        rows.append((s_, t, st["dominant_channel"] if st is not None else "?", d, cum, ""))
+    return _hop_table(rows), cum
+
+
+def hop_table_for_chain(b: BaseBackend, case_chain_id: str) -> tuple[str, int] | None:
+    ch = chain_table(b)
+    row = ch[ch["case_chain_id"] == case_chain_id]
+    if row.empty:
+        return None
+    rows, cum = [], 0
+    for h in row.iloc[0]["hops"]:
+        cum += int(h["handoff_wait_days"])
+        bounce = " BOUNCE" if str(h["handoff_reason"]).startswith(BOUNCE_PREFIX) else ""
+        rows.append((h["source_provider_id"], h["target_provider_id"], h["transmission_channel"],
+                     int(h["handoff_wait_days"]), cum, bounce))
+    return _hop_table(rows), cum
 
 
 def mermaid_for_chain(b: BaseBackend, case_chain_id: str) -> str:

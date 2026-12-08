@@ -12,11 +12,18 @@ GQL rules followed here (notebook Section 13):
 
 from __future__ import annotations
 
+import re
+
 from . import config
+
+if not re.fullmatch(r"[A-Z]{2}", config.STATE):
+    raise ValueError(f"A4I_STATE must be a 2-letter state code, got {config.STATE!r}")
 
 
 def _q(sql: str) -> str:
-    return sql.replace("{GRAPH}", config.GRAPH).replace("{DS}", config.DATASET)
+    # {ST} is the validated 2-letter state: the dataset may hold more than one state,
+    # so every query is filtered to A4I_STATE (the local backend filters the same way).
+    return sql.replace("{GRAPH}", config.GRAPH).replace("{DS}", config.DATASET).replace("{ST}", config.STATE)
 
 
 CREATE_GRAPH_DDL = _q(
@@ -54,7 +61,8 @@ GRAPH {GRAPH}
 MATCH (origin:CareNode {node_role: 'Screening_Pediatric_Clinic'})
       -[hops:ReferralHandoff]->{__MIN__,__MAX__}
       (terminal:CareNode)
-WHERE (SELECT COUNT(DISTINCT h.case_chain_id) FROM UNNEST(hops) AS h) = 1
+WHERE origin.state_code = '{ST}'
+  AND (SELECT COUNT(DISTINCT h.case_chain_id) FROM UNNEST(hops) AS h) = 1
   AND hops[OFFSET(0)].hop_sequence = 1
 LET chain_id = hops[OFFSET(0)].case_chain_id,
     total_hops = ARRAY_LENGTH(hops),
@@ -90,7 +98,8 @@ GRAPH {GRAPH}
 MATCH (clinic:CareNode {node_role: 'Screening_Pediatric_Clinic'})
       -[hops:ReferralHandoff]->{2,__MAX__}
       (vendor:CareNode {node_role: 'EI_Therapy_Vendor'})
-WHERE (SELECT COUNTIF(STARTS_WITH(h.handoff_reason, 'Re-Referral')) FROM UNNEST(hops) AS h) = 0
+WHERE clinic.state_code = '{ST}'
+  AND (SELECT COUNTIF(STARTS_WITH(h.handoff_reason, 'Re-Referral')) FROM UNNEST(hops) AS h) = 0
 LET n_hops = ARRAY_LENGTH(hops),
     coord_id = hops[OFFSET(0)].target_provider_id,
     hub_id = IF(ARRAY_LENGTH(hops) = 3, hops[SAFE_OFFSET(1)].target_provider_id, CAST(NULL AS STRING)),
@@ -115,6 +124,7 @@ SELECT provider_id, state_code, county_fips, county_name, city, census_tract_geo
        monthly_slot_capacity, active_waitlist_count, median_internal_wait_days,
        latitude, longitude, data_provenance
 FROM {DS}.pediatric_and_ei_provider_directory
+WHERE state_code = '{ST}'
 """
 )
 
@@ -125,6 +135,7 @@ SELECT referral_event_id, case_chain_id, hop_sequence, child_home_tract_geoid,
        receiving_agency_id, handoff_reason, transmission_channel, handoff_wait_days,
        dropoff_rate_pct
 FROM {DS}.deidentified_part_c_referral_logs
+WHERE state_code = '{ST}'
 """
 )
 
@@ -154,7 +165,7 @@ TRACT_AUDIT_COLUMNS = [
 
 def tracts_sql(include_audit: bool) -> str:
     cols = TRACT_ROUTING_COLUMNS + (TRACT_AUDIT_COLUMNS if include_audit else [])
-    return _q(f"SELECT {', '.join(cols)} FROM {{DS}}.acs_under5_tract_demographics")
+    return _q(f"SELECT {', '.join(cols)} FROM {{DS}}.acs_under5_tract_demographics WHERE state_code = '{{ST}}'")
 
 
 AGENCIES_SQL = _q(
@@ -164,6 +175,7 @@ SELECT agency_id, served_counties, synthetic_agency_name, reporting_fiscal_year,
        initial_ifsp_within_45_days_count, ifsp_delayed_capacity_count,
        ifsp_delayed_family_count
 FROM {DS}.idea_part_c_agency_performance
+WHERE state_code = '{ST}'
 """
 )
 
@@ -172,6 +184,7 @@ DISTANCES_SQL = _q(
 SELECT provider_id,
        ST_DISTANCE(provider_geom, ST_GEOGPOINT(@lon, @lat)) / 1000.0 AS km
 FROM {DS}.pediatric_and_ei_provider_directory
+WHERE state_code = '{ST}'
 """
 )
 
@@ -179,7 +192,8 @@ TRACT_FOR_POINT_SQL = _q(
     """
 SELECT census_tract_geoid
 FROM {DS}.acs_under5_tract_demographics
-WHERE ST_CONTAINS(tract_geom, ST_GEOGPOINT(@lon, @lat))
+WHERE state_code = '{ST}'
+  AND ST_CONTAINS(tract_geom, ST_GEOGPOINT(@lon, @lat))
 LIMIT 1
 """
 )

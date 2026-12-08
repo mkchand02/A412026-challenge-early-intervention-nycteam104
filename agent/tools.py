@@ -11,7 +11,7 @@ import math
 
 from google.adk.tools import ToolContext
 
-from . import routing
+from . import queries, routing
 from .backend import get_backend
 
 
@@ -42,6 +42,8 @@ def check_referral_packet(
     concern_domain: str,
     referring_clinic_id: str = "",
     family_has_vehicle: str = "unknown",
+    child_name: str = "",
+    symptoms: str = "",
     tool_context: ToolContext | None = None,
 ) -> dict:
     """Validate an incoming Part C referral packet before it is routed.
@@ -60,11 +62,16 @@ def check_referral_packet(
         "Motor Milestone Delay", "Feeding & Sensory".
       referring_clinic_id: Optional SYN-PROV-* id of the screening clinic that sent the referral.
       family_has_vehicle: "yes", "no" or "unknown".
+      child_name: The child's first name or nickname, if the coordinator gave one.
+      symptoms: What the family or clinic noticed, in plain words (used to check the concern area).
+
+    Also flags a concern area that does not match the symptoms, and picks the nearest clinic
+    (and says so) when no referring clinic is given.
     """
     try:
         out = routing.check_referral_packet(
             get_backend(), home_tract_geoid, child_age_months, home_language, has_medicaid,
-            concern_domain, referring_clinic_id, family_has_vehicle,
+            concern_domain, referring_clinic_id, family_has_vehicle, child_name, symptoms,
         )
         if tool_context is not None:
             tool_context.state["child_profile"] = _safe(out["child_profile"])
@@ -134,17 +141,24 @@ def find_compliant_pathways(
       home_tract_geoid: 11-digit census tract GEOID of the child's home.
       needs_medicaid: True if every provider on the route must accept Medicaid.
       home_language: Family's primary home language, e.g. "Spanish".
-      referring_clinic_id: Optional SYN-PROV-* id to fix the first hop; empty = any clinic.
+      referring_clinic_id: SYN-PROV-* id of the referring clinic; empty = the nearest clinic to the
+        tract is used and flagged (inputs.clinic_auto_selected, warnings).
       require_evaluation: Keep True so routes include a multidisciplinary evaluation hub.
       family_has_vehicle: "yes", "no" or "unknown" (unknown uses the tract zero-vehicle rate).
       child_age_months: Optional age, used to project age at route completion.
     """
+    if tool_context is not None:  # a failed call must not leave an earlier child's routes "verified"
+        tool_context.state["verified_routes"] = []
+        tool_context.state["verified_route_summaries"] = []
+        tool_context.state["route_escalation"] = None
     try:
         out = routing.find_compliant_pathways(
             get_backend(), home_tract_geoid, needs_medicaid, home_language, referring_clinic_id,
             require_evaluation, family_has_vehicle, child_age_months,
         )
         out = _safe(out)
+        if "error" not in out:
+            out["graph_query"] = queries.candidate_paths_gql(3)
         if tool_context is not None and "error" not in out:
             verified = [r for r in [out.get("recommended")] + out.get("alternatives", []) if r]
             tool_context.state["verified_routes"] = [r["node_ids"] for r in verified]
@@ -158,7 +172,9 @@ def find_compliant_pathways(
 
 
 def render_pathway_diagram(node_ids: str = "", case_chain_id: str = "") -> dict:
-    """Render a Mermaid diagram of a route or of a historical referral chain.
+    """Draw a route or a historical referral chain as a hop table plus a Mermaid diagram.
+
+    Show hop_table_markdown to the coordinator: the ADK dev UI does not draw Mermaid.
 
     Pass either `node_ids` (provider ids separated by "->" or commas) for a proposed
     route, or `case_chain_id` (e.g. "CHAIN-NY-040") for a historical episode. Edges
@@ -171,12 +187,19 @@ def render_pathway_diagram(node_ids: str = "", case_chain_id: str = "") -> dict:
     try:
         b = get_backend()
         if case_chain_id:
-            m = routing.mermaid_for_chain(b, case_chain_id.strip())
-            return {"mermaid": m} if m else {"error": f"Unknown case_chain_id {case_chain_id}"}
+            cid = case_chain_id.strip()
+            m = routing.mermaid_for_chain(b, cid)
+            if not m:
+                return {"error": f"Unknown case_chain_id {case_chain_id}"}
+            table, total = routing.hop_table_for_chain(b, cid)
+            return {"hop_table_markdown": table, "total_days": total,
+                    "verdict": f"{total} days: {'within' if total <= 45 else 'OVER'} the 45-day limit", "mermaid": m}
         ids = routing.PROVIDER_RE.findall(node_ids or "")
         if len(ids) < 2:
             return {"error": "Provide at least two SYN-PROV-* ids or a case_chain_id."}
-        return {"mermaid": routing.mermaid_for_nodes(b, ids)}
+        table, total = routing.hop_table_for_nodes(b, ids)
+        return {"hop_table_markdown": table, "total_days": total,
+                "verdict": f"about {total} days (historical averages, not a promise)", "mermaid": routing.mermaid_for_nodes(b, ids)}
     except Exception as e:  # noqa: BLE001
         return _err(e)
 
@@ -196,7 +219,9 @@ def trace_breached_chains(min_hops: int = 3, max_hops: int = 4, top_n: int = 8) 
     """
     try:
         min_hops, max_hops = max(2, int(min_hops)), min(4, int(max_hops))
-        return _safe(routing.trace_breached_chains(get_backend(), min_hops, max_hops, int(top_n)))
+        out = _safe(routing.trace_breached_chains(get_backend(), min_hops, max_hops, int(top_n)))
+        out["graph_query"] = queries.traced_chains_gql(2, 4)
+        return out
     except Exception as e:  # noqa: BLE001
         return _err(e)
 
