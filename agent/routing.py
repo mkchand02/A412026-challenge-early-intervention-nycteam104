@@ -688,19 +688,46 @@ def equity_audit(b: BaseBackend, fix_provider_id: str = "", fix: str = "") -> di
 
 
 # ----------------------------------------------------------------------------- diagram
+_CHANNEL_LABELS = {
+    "ehr_electronic_portal": "Electronic portal",
+    "paper_fax": "Paper fax",
+    "phone_voicemail": "Phone / voicemail",
+    "phone": "Phone",
+}
+
+_ROLE_LABELS = {
+    CLINIC: "Screening Clinic",
+    COORDINATOR: "Service Coordinator",
+    EVAL_HUB: "Evaluation Center",
+    VENDOR: "Therapy Provider",
+}
+
+
+def _short_org_label(name: str, pid: str) -> str:
+    clean = re.sub(r"\s*\[Synthetic\]\s*", "", str(name or pid), flags=re.I).strip()
+    clean = re.sub(r"^Synthetic\s+", "", clean, flags=re.I).strip()
+    clean = clean.replace('"', "'")
+    return clean[:44] + ("…" if len(clean) > 44 else "")
+
+
 def mermaid_for_nodes(b: BaseBackend, node_ids: list[str]) -> str:
     es = b.edge_stats().set_index(["source_provider_id", "target_provider_id"])
+    prov = b.provider_index()
     lines, cum = ["graph LR"], 0.0
     for i, n in enumerate(node_ids):
-        lines.append(f'  N{i}["{n}<br/>{b.provider_index().at[n, "node_role"].replace("_", " ")}"]')
+        role = _ROLE_LABELS.get(prov.at[n, "node_role"], prov.at[n, "node_role"].replace("_", " "))
+        org = _short_org_label(prov.at[n, "synthetic_organization_name"], n)
+        lines.append(f'  N{i}["{role}<br/>{org}<br/>({n})"]')
     for i, (s, t) in enumerate(zip(node_ids[:-1], node_ids[1:])):
         st = es.loc[(s, t)] if (s, t) in es.index else None
         d = float(st["mean_days"]) if st is not None else 0.0
         cum += d
-        ch = st["dominant_channel"] if st is not None else "?"
-        lines.append(f'  N{i} -->|"{ch} ~{d:.0f}d (cum {cum:.0f}/45)"| N{i + 1}')
-    color = "#2e7d32" if cum <= config.CLOCK_DAYS else "#c62828"
-    lines.append(f'  CLOCK(["45-day clock: ~{cum:.0f} days"])')
+        raw_ch = str(st["dominant_channel"]) if st is not None else "unknown"
+        ch = _CHANNEL_LABELS.get(raw_ch, raw_ch.replace("_", " "))
+        lines.append(f'  N{i} -->|"{ch} · ~{d:.0f}d (Day {cum:.0f} of {config.CLOCK_DAYS})"| N{i + 1}')
+    color = "#157347" if cum <= config.CLOCK_DAYS else "#b42318"
+    status = "Meets 45-day limit" if cum <= config.CLOCK_DAYS else "Over 45-day limit"
+    lines.append(f'  CLOCK(["{status}: ~{cum:.0f} days"])')
     lines.append(f"  style CLOCK fill:{color},color:#fff")
     return "\n".join(lines)
 
@@ -711,17 +738,22 @@ def mermaid_for_chain(b: BaseBackend, case_chain_id: str) -> str:
     if row.empty:
         return ""
     r = row.iloc[0]
+    prov = b.provider_index()
     lines, cum = ["graph LR"], 0
     nodes = r["node_path"]
     for i, n in enumerate(nodes):
-        lines.append(f'  N{i}["{n}<br/>{b.provider_index().at[n, "node_role"].replace("_", " ")}"]')
+        role = _ROLE_LABELS.get(prov.at[n, "node_role"], prov.at[n, "node_role"].replace("_", " "))
+        org = _short_org_label(prov.at[n, "synthetic_organization_name"], n)
+        lines.append(f'  N{i}["{role}<br/>{org}<br/>({n})"]')
     for i, h in enumerate(r["hops"]):
         cum += int(h["handoff_wait_days"])
-        bounce = " BOUNCE" if str(h["handoff_reason"]).startswith(BOUNCE_PREFIX) else ""
-        lines.append(f'  N{i} -->|"{h["transmission_channel"]} {h["handoff_wait_days"]}d (cum {cum}){bounce}"| N{i + 1}')
+        bounce = " · Re-referral bounce" if str(h["handoff_reason"]).startswith(BOUNCE_PREFIX) else ""
+        raw_ch = str(h["transmission_channel"])
+        label = _CHANNEL_LABELS.get(raw_ch, raw_ch.replace("_", " "))
+        lines.append(f'  N{i} -->|"{label} · {h["handoff_wait_days"]}d (Day {cum}){bounce}"| N{i + 1}')
         if cum > config.CLOCK_DAYS:
-            lines.append(f"  style N{i + 1} stroke:#c62828,stroke-width:3px")
-    color = "#2e7d32" if cum <= config.CLOCK_DAYS else "#c62828"
-    lines.append(f'  CLOCK(["{case_chain_id}: {cum} days vs 45"])')
+            lines.append(f"  style N{i + 1} stroke:#b42318,stroke-width:3px")
+    color = "#157347" if cum <= config.CLOCK_DAYS else "#b42318"
+    lines.append(f'  CLOCK(["{case_chain_id}: {cum} days vs {config.CLOCK_DAYS}-day limit"])')
     lines.append(f"  style CLOCK fill:{color},color:#fff")
     return "\n".join(lines)
