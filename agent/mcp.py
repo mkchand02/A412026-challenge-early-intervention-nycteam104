@@ -19,7 +19,7 @@ _WRITE_SQL = re.compile(r"\b(INSERT|UPDATE|DELETE|MERGE|CREATE|DROP|ALTER|TRUNCA
 
 def bigquery_mcp_toolset():
     """Return an McpToolset for the BigQuery MCP server, or None if disabled/unavailable."""
-    if not config.BQ_MCP_ENABLED:
+    if not config.BQ_MCP_ENABLED or config.BACKEND == "local":
         return None
     try:
         import google.auth
