@@ -51,6 +51,14 @@ GOOGLE_MAPS_API_KEY=<key with the Geocoding API enabled>
 
 Without it, the agent falls back to the free US Census Geocoder, which only accepts full street addresses. Addresses outside the 89 loaded NY tracts are flagged, with the nearest loaded tract suggested for the coordinator to confirm. The address itself is never stored. Use synthetic or landmark addresses in demos.
 
+To turn address lookup off completely, so no address is ever sent to an outside service:
+
+```bash
+A4I_GEOCODING_ENABLED=false
+```
+
+The `resolve_home_tract` tool is then removed from `intake_agent`, and the agent asks the coordinator for the 11-digit tract GEOID instead.
+
 BigQuery mode needs this one-time setup first:
 
 ```bash
