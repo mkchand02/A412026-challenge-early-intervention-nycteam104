@@ -68,8 +68,13 @@ def build_intake_agent() -> LlmAgent:
         name="intake_agent",
         model=config.MODEL,
         description="Validates a new Part C referral packet (tract, age/aging-out, language, Medicaid), checks provider language coverage, and tract context.",
-        instruction=prompts.INTAKE,
-        tools=[tools.resolve_home_tract, tools.check_referral_packet, tools.get_tract_context, tools.query_provider_language_directory],
+        instruction=prompts.intake_instruction(config.GEOCODING_ENABLED),
+        tools=[
+            *([tools.resolve_home_tract] if config.GEOCODING_ENABLED else []),
+            tools.check_referral_packet,
+            tools.get_tract_context,
+            tools.query_provider_language_directory
+        ],
         output_key="intake_summary",
     )
 
