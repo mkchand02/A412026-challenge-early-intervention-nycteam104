@@ -72,7 +72,15 @@ Wait about 60 seconds after the reservation is created before the first graph qu
 
 ### 3. Start the web UI
 
-Run from the **repo root**, not from inside `agent/`:
+**Custom First Milestones UI** (chat interface with Recommended Pathway appended to the page):
+
+```bash
+.venv312/bin/uvicorn web.server:app --reload --port 8080
+```
+
+Open http://127.0.0.1:8080.
+
+**ADK developer UI (`adk web`)** — run from the **repo root**, not from inside `agent/`:
 
 ```bash
 .venv312/bin/adk web --port 8000 .
@@ -111,6 +119,14 @@ The **Events** tab shows which specialist and tool ran, which is how you confirm
 Checks the traced chain counts (44 chains, 26 breaches), the hard routing constraints, that `audit_*` columns never reach routing, and the route guardrail.
 
 ## Deploying to Cloud Run
+
+**Custom First Milestones web UI** (recommended — uses `Dockerfile` and serves `web.server:app`):
+
+```bash
+bash scripts/deploy_cloud_run.sh
+```
+
+**ADK developer UI (`adk web`)**:
 
 ```bash
 adk deploy cloud_run --project <your-project-id> --region us-central1 \
