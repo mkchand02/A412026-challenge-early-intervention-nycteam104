@@ -29,6 +29,10 @@ DATA_DIR = Path(os.getenv("A4I_DATA_DIR", str(REPO_ROOT / "data")))
 
 MODEL = os.getenv("A4I_MODEL", "gemini-2.5-flash")
 
+# Address -> tract GEOID lookup (Google Geocoding, Census fallback). When false, the
+# resolve_home_tract tool is not given to any agent and no address leaves the system.
+GEOCODING_ENABLED = _flag("A4I_GEOCODING_ENABLED", "true")
+
 # Google-managed BigQuery MCP server (remote, streamable HTTP).
 BQ_MCP_ENABLED = _flag("A4I_BQ_MCP_ENABLED")
 BQ_MCP_URL = os.getenv("A4I_BQ_MCP_URL", "https://bigquery.googleapis.com/mcp")

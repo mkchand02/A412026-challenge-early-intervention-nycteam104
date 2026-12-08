@@ -26,7 +26,7 @@ root_agent = LlmAgent(
     name="first_milestones",
     model=config.MODEL,
     description="IDEA Part C triage and network-audit assistant: <=45-day routing, bounce hubs, equity audit.",
-    instruction=prompts.ROOT,
+    instruction=prompts.root_instruction(config.GEOCODING_ENABLED),
     tools=[
         AgentTool(agent=build_intake_agent()),
         AgentTool(agent=build_pathway_router()),

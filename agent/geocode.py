@@ -138,6 +138,8 @@ def point_in_wkb(lng: float, lat: float, wkb: bytes) -> bool:
 # ----------------------------------------------------------------------------- orchestration
 def resolve(b, address: str) -> dict:
     """Address/place name -> tract GEOID among the loaded tracts, Google first then Census."""
+    if not config.GEOCODING_ENABLED:
+        return {"error": "Address lookup is disabled (A4I_GEOCODING_ENABLED=false). Ask for the 11-digit tract GEOID."}
     address = (address or "").strip()
     if not address:
         return {"error": "Provide a home address or place name."}
