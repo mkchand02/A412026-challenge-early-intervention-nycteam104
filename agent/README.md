@@ -1,21 +1,126 @@
-# Your agent goes here
+# First Milestones agent (New York)
 
-This folder is empty on purpose.
+An ADK triage and network-audit agent for IDEA Part C coordinators. It finds a <=45-day referral pathway for a new child, exposes the multi-hop bounce hubs breaking the 45-day clock, runs a post-output Equity Audit, and writes an English + Spanish caregiver note. Design and architecture: [`DESIGN.md`](DESIGN.md).
 
-We built the on-ramp: real American Community Survey under-five neighborhood demographics, statewide HRSA NSCH developmental screening strata, synthetic IDEA Part C lead agencies calibrated to federal OSEP benchmarks, a 100% synthetic `CareNode` provider network and multi-hop `ReferralHandoff` log, an automatic zero-baseline Enterprise reservation setup, and a validation suite that checks graph key integrity before you start. We did not build the vehicle. The design decisions in your agent are what you will be judged on.
+All providers (`SYN-PROV-*`), agencies (`SYN-PARTC-*`) and referral chains are **100% synthetic**. Census tract data is real ACS data. NSCH data is statewide only.
 
-## What has to be true of what you build here
+## Running the agent with `adk web`
 
-- **An ADK agent**, in Python.
-- **At least one tool you built yourself.** A Python function tool or one you defined in MCP Toolbox both count. The obvious candidate wraps your multi-hop `GRAPH ... MATCH` query, while the more valuable one holds the triage and routing logic: matching a child's home tract, Medicaid coverage, and primary home language to a provider path that clears the 45-day IDEA Part C statutory clock, or isolating systemic re-referral bounce hubs. Consuming only prebuilt generic tools and calling that your design does not count.
-- **At least one Google-managed MCP server, consumed.** Do not author your own from scratch. Use BigQuery's built-in MCP server or the [MCP Toolbox for Databases](https://github.com/googleapis/mcp-toolbox).
-- **Deployed to Google Cloud**, on Agent Runtime or Cloud Run (your choice).
-- **Your required differentiator: BigQuery Property Graphs.** Your agent must execute genuine variable-length ISO GQL graph traversals (`CREATE OR REPLACE PROPERTY GRAPH` + `-{2,4}->` `MATCH` patterns). A single-hop query or a flat SQL `JOIN` with the word "graph" in a function name does not count, and it is the most common way a team misses the point while appearing to hit it.
+### 1. Install dependencies
 
-## The thing worth remembering while you build
+From the repo root:
 
-**A graph makes a hidden bottleneck visible. It does not make the policy or routing decision.**
+```bash
+python3.12 -m venv .venv312
+.venv312/bin/pip install -r agent/requirements.txt
+```
 
-Sorting providers by `active_waitlist_count` points at busy downstream evaluation clinics, which are symptoms at hop 2 and hop 3. Traversing `case_chain_id` paths across `-{2,4}->` hops exposes intake coordinators whose internal wait is only five days (`median_internal_wait_days = 5`), yet whose `paper_fax` handoffs into non-bilingual or non-Medicaid hubs trigger 70-day multi-hop breaches of federal law. What you do *after* the traversal (recommending an eligible <=45-day route for today's toddler, quantifying which regional hub fix saves the most child-days, and stating plainly that provider and referral rows are 100% synthetic) is where this agent becomes useful instead of merely clever.
+### 2. Create `agent/.env`
 
-See Section 13 of [`notebooks/c_ei_01_load_explore.ipynb`](../notebooks/c_ei_01_load_explore.ipynb) for the `CREATE PROPERTY GRAPH` DDL, ISO GQL syntax rules, and `case_chain_id` correlation guardrails.
+This file is git-ignored, so every teammate creates their own. Pick one mode.
+
+**Offline mode** (local `data/*.parquet` + Gemini API key, no Google Cloud needed):
+
+```bash
+A4I_BACKEND=local
+A4I_STATE=NY
+A4I_MODEL=gemini-2.5-flash
+GOOGLE_GENAI_USE_VERTEXAI=FALSE
+GOOGLE_API_KEY=<key from https://aistudio.google.com/apikey>
+```
+
+**BigQuery Graph mode** (the real backend; use this for the demo video):
+
+```bash
+A4I_BACKEND=bigquery
+A4I_STATE=NY
+A4I_DATASET=a4i_early_intervention
+A4I_LOCATION=US
+A4I_MODEL=gemini-2.5-flash
+GOOGLE_GENAI_USE_VERTEXAI=TRUE
+GOOGLE_CLOUD_PROJECT=<your-project-id>
+GOOGLE_CLOUD_LOCATION=us-central1
+A4I_BQ_MCP_ENABLED=true
+```
+
+**Optional, either mode: address to tract lookup.** Add a Google Maps key so coordinators can type an address or place name instead of an 11-digit GEOID:
+
+```bash
+GOOGLE_MAPS_API_KEY=<key with the Geocoding API enabled>
+```
+
+Without it, the agent falls back to the free US Census Geocoder, which only accepts full street addresses. Addresses outside the 89 loaded NY tracts are flagged, with the nearest loaded tract suggested for the coordinator to confirm. The address itself is never stored. Use synthetic or landmark addresses in demos.
+
+BigQuery mode needs this one-time setup first:
+
+```bash
+gcloud auth application-default login
+gcloud config set project <your-project-id>
+bash scripts/load.sh NY                                              # loads tables + a4i-graph reservation
+bq query --use_legacy_sql=false < agent/sql/create_graph.sql         # creates ReferralGraph
+```
+
+Wait about 60 seconds after the reservation is created before the first graph query.
+
+### 3. Start the web UI
+
+Run from the **repo root**, not from inside `agent/`:
+
+```bash
+.venv312/bin/adk web --port 8000 .
+```
+
+Open http://127.0.0.1:8000 and pick **agent** in the app dropdown (top left).
+
+**In Cloud Shell**, allow the Web Preview origin:
+
+```bash
+adk web --host 0.0.0.0 --port 8000 --allow_origins "regex:https://.*\.cloudshell\.dev" .
+```
+
+then use **Web Preview → Preview on port 8000**.
+
+Restart the server after any change to `agent/.env`.
+
+### 4. Try it
+
+- *"Full brief: 22-month-old, speech delay, Spanish at home, Medicaid, no car, tract 36005019700."*
+- *"Route a 26-month-old, autism screen, Spanish at home, Medicaid, family lives at <street address, Bronx>."*
+- *"Where are cases bouncing in our state?"*
+- *"Why does Coordinator 012 look healthy in a spreadsheet but show up in breached cases?"*
+- *"If we fix one intake hub, which saves the most delayed child-days?"*
+- *"Which neighborhoods bear the brunt of >45-day breaches?"*
+- *"Why didn't you use limited_english_rate?"*
+
+The **Events** tab shows which specialist and tool ran, which is how you confirm the graph tools were called.
+
+## Testing without the model
+
+```bash
+.venv312/bin/python tests/test_agent_offline.py
+```
+
+Checks the traced chain counts (44 chains, 26 breaches), the hard routing constraints, that `audit_*` columns never reach routing, and the route guardrail.
+
+## Deploying to Cloud Run
+
+```bash
+adk deploy cloud_run --project <your-project-id> --region us-central1 \
+  --service_name first-milestones --with_ui ./agent
+```
+
+Grant the service account `roles/bigquery.user`, `roles/bigquery.dataViewer`, `roles/aiplatform.user` and `roles/mcp.toolUser`. If the MCP connection fails, set `A4I_BQ_MCP_ENABLED=false`. The custom graph tools do not depend on it.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `agent.py` | `root_agent`, which calls the five specialists through `AgentTool` |
+| `subagents.py` | Specialists and the route-verification guardrail |
+| `tools.py` | ADK function tools |
+| `routing.py` | Routing, bounce-hub, counterfactual and equity logic |
+| `queries.py` | ISO GQL and SQL |
+| `backend.py` | BigQuery Graph backend and offline parquet backend |
+| `geocode.py` | Address to tract GEOID: Google Geocoding + point-in-tract, Census Geocoder fallback |
+| `mcp.py` | Google-managed BigQuery MCP toolset + read-only guards |
+| `sql/create_graph.sql` | Property graph DDL |

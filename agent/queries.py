@@ -174,3 +174,12 @@ SELECT provider_id,
 FROM {DS}.pediatric_and_ei_provider_directory
 """
 )
+
+TRACT_FOR_POINT_SQL = _q(
+    """
+SELECT census_tract_geoid
+FROM {DS}.acs_under5_tract_demographics
+WHERE ST_CONTAINS(tract_geom, ST_GEOGPOINT(@lon, @lat))
+LIMIT 1
+"""
+)

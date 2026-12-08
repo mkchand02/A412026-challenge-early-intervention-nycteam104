@@ -89,6 +89,26 @@ def get_tract_context(home_tract_geoid: str) -> dict:
         return _err(e)
 
 
+def resolve_home_tract(address: str) -> dict:
+    """Turn a family's home address or a place name into an 11-digit census tract GEOID.
+
+    Uses Google Maps Geocoding (if GOOGLE_MAPS_API_KEY is set) and a point-in-tract
+    lookup against the loaded ACS tract boundaries; falls back to the US Census
+    Geocoder (street addresses only). If the address is outside the loaded tracts it
+    says so and suggests the nearest loaded tract, which must be confirmed before
+    routing. The address itself is not stored or returned.
+
+    Args:
+      address: Street address with city/ZIP, or a place name, e.g. "1 E 161st St, Bronx, NY 10451".
+    """
+    try:
+        from .geocode import resolve
+
+        return _safe(resolve(get_backend(), address))
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 # --------------------------------------------------------------------------- routing
 def find_compliant_pathways(
     home_tract_geoid: str,

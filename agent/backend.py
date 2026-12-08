@@ -34,6 +34,14 @@ class BaseBackend:
     def traced_chains(self, min_hops: int = 2, max_hops: int = 4) -> pd.DataFrame: ...
     def candidate_paths(self, max_hops: int = 3) -> pd.DataFrame: ...
     def distances_km(self, lat: float, lon: float) -> dict[str, float]: ...
+    def tract_for_point(self, lat: float, lon: float) -> str | None: ...
+
+    def nearest_tract(self, lat: float, lon: float) -> dict:
+        """Nearest loaded tract by centroid (used when an address falls outside the extract)."""
+        t = self.tracts()
+        km = [_haversine_km(lat, lon, a, o) for a, o in zip(t["latitude"], t["longitude"])]
+        i = min(range(len(km)), key=km.__getitem__)
+        return {"census_tract_geoid": t["census_tract_geoid"].iloc[i], "km": km[i]}
 
     # ---- shared derived views ---------------------------------------------------
     @lru_cache(maxsize=1)
@@ -152,6 +160,21 @@ class LocalBackend(BaseBackend):
             walk([clinic], [])
         return pd.DataFrame(rows)
 
+    @lru_cache(maxsize=1)
+    def _tract_geoms(self) -> list[tuple[str, bytes]]:
+        df = pd.read_parquet(config.DATA_DIR / "acs_under5_tract_demographics.parquet",
+                             columns=["state_code", "census_tract_geoid", "tract_geom"])
+        df = df[df["state_code"] == config.STATE]
+        return [(str(g).zfill(11), bytes(w)) for g, w in zip(df["census_tract_geoid"], df["tract_geom"])]
+
+    def tract_for_point(self, lat, lon):
+        from .geocode import point_in_wkb
+
+        for geoid, wkb in self._tract_geoms():
+            if point_in_wkb(lon, lat, wkb):
+                return geoid
+        return None
+
     def distances_km(self, lat, lon):
         p = self.providers()
         return {r.provider_id: _haversine_km(lat, lon, r.latitude, r.longitude) for r in p.itertuples()}
@@ -202,6 +225,15 @@ class BigQueryBackend(BaseBackend):
         if not df.empty:
             df["hub_id"] = df["hub_id"].where(df["hub_id"].notna(), None)
         return df
+
+    @lru_cache(maxsize=256)
+    def tract_for_point(self, lat, lon):
+        params = [
+            self._bq.ScalarQueryParameter("lat", "FLOAT64", float(lat)),
+            self._bq.ScalarQueryParameter("lon", "FLOAT64", float(lon)),
+        ]
+        df = self._df(queries.TRACT_FOR_POINT_SQL, params)
+        return None if df.empty else str(df["census_tract_geoid"].iloc[0]).zfill(11)
 
     @lru_cache(maxsize=256)
     def distances_km(self, lat, lon):

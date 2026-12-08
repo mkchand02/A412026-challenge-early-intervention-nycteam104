@@ -122,6 +122,35 @@ def test_diagrams():
     assert "graph LR" in tools.render_pathway_diagram("SYN-PROV-NY-001 -> SYN-PROV-NY-009 -> SYN-PROV-NY-017")["mermaid"]
 
 
+def test_point_in_tract_matches_every_tract_centroid():
+    b = get_backend()
+    t = b.tracts()
+    assert all(b.tract_for_point(r.latitude, r.longitude) == r.census_tract_geoid for r in t.itertuples())
+
+
+def test_resolve_home_tract_google_then_census_fallback():
+    from unittest import mock
+
+    from agent import geocode
+
+    b = get_backend()
+    row = b.tracts().set_index("census_tract_geoid").loc[BRONX_TRACT]
+    hit = {"lat": float(row.latitude), "lng": float(row.longitude), "matched_address": "x", "precision": "ROOFTOP"}
+    with mock.patch.dict(os.environ, {"GOOGLE_MAPS_API_KEY": "test"}):
+        with mock.patch.object(geocode, "google_geocode", return_value=hit):
+            out = geocode.resolve(b, "somewhere in the Bronx")
+            assert out["geocoder"] == "google_maps_geocoding" and out["census_tract_geoid"] == BRONX_TRACT
+        with mock.patch.object(geocode, "google_geocode", side_effect=geocode.GeocodeError("quota")), \
+             mock.patch.object(geocode, "census_geocode", return_value={**hit, "census_tract_geoid": BRONX_TRACT}):
+            out = geocode.resolve(b, "x")
+            assert out["geocoder"] == "us_census_geocoder" and out["census_tract_geoid"] == BRONX_TRACT
+        far = {"lat": 40.7580, "lng": -73.9855, "matched_address": "x", "precision": "ROOFTOP"}
+        with mock.patch.object(geocode, "google_geocode", return_value=far):
+            out = geocode.resolve(b, "x")
+            assert out["in_loaded_tracts"] is False and out["nearest_loaded_tract_geoid"]
+            assert "lat" not in out and "lng" not in out  # coordinates are not returned
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in list(globals().items()):

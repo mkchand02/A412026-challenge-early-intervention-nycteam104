@@ -69,7 +69,7 @@ def build_intake_agent() -> LlmAgent:
         model=config.MODEL,
         description="Validates a new Part C referral packet (tract, age/aging-out, language, Medicaid) and tract context.",
         instruction=prompts.INTAKE,
-        tools=[tools.check_referral_packet, tools.get_tract_context],
+        tools=[tools.resolve_home_tract, tools.check_referral_packet, tools.get_tract_context],
         output_key="intake_summary",
     )
 

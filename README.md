@@ -372,7 +372,7 @@ notebooks/c_ei_90_publish_snapshot.ipynb     Maintainers only (publishes snapsho
 scripts/load.sh                              Headless CLI fallback (provisions reservation + loads state).
 scripts/README.md                            Usage and verification notes for scripts/load.sh.
 data/*.parquet                               Pre-staged 6-state GeoParquet starter tables (see data/README.md).
-agent/                                       Empty on purpose. Your ADK agent goes here.
+agent/                                       First Milestones ADK agent. Run instructions: agent/README.md.
 ```
 
 ---
